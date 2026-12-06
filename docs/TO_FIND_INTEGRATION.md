@@ -35,3 +35,6 @@ Copy all, independent links, cancel/failure, uncertain confirmation, accepted
 Library handoff, ordered placeholder resolution, restart/sync and repeated
 receipts. Real provider access is qualified separately. No original audio,
 cues, preparation or household installs are changed by this task definition.
+
+## Verified implementation constraint
+AMP's current crates/amp-core/src/song_identity.rs is repeat-avoidance identity: it intentionally ignores mix/edit and featured-credit distinctions. It must not be reused as an exact To find recording matcher. Task31 permanent identity and Task41 version-aware confirmation remain prerequisites. These are source observations, not an implemented matching service.
