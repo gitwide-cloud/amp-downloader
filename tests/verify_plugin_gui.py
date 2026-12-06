@@ -83,6 +83,7 @@ with tempfile.TemporaryDirectory(dir=a.work) as tmp:
   assert 'no provider accepts' in status(reply),status(reply);checks.append('GUI displays the actual provider error')
   playlist=providers/'playlist';playlist.mkdir();fetches=root/'fetches.txt'
   playlist_body="import json,sys,shutil\nr=json.loads(sys.stdin.readline())\nv=r['verb']\nif v=='list':print(json.dumps({'ok':True,'items':[{'title':'First','url':'https://lists.invalid/first'},{'title':'Second','url':'https://lists.invalid/second'},{'title':'Unavailable','url':'','available':False}]}))\nelif v=='resolve':print(json.dumps({'ok':True,'id':r['url'].rsplit('/',1)[-1],'title':'Selected','container':'wav'}))\nelif v=='fetch':\n shutil.copyfile("+repr(str(audio))+",r['out'])\n with open("+repr(str(fetches))+",'a') as f:f.write(r['url']+'\\n')\n print(json.dumps({'ok':True}))\nelse:print(json.dumps({'ok':True}))\n"
+  playlist_body=playlist_body.replace("if v=='list':print", "if v=='list':\n if r['url'].endswith('/slow-list'):__import__('time').sleep(.4)\n print")
   (playlist/'main.py').write_text(playlist_body);(playlist/'provider.json').write_text(json.dumps({'name':'playlist','hosts':['lists.invalid'],'run':[sys.executable,'main.py'],'timeout_secs':10}))
   request('set_urls','https://lists.invalid/playlist');request('inspect_playlist');until=time.monotonic()+15
   while True:
@@ -104,6 +105,17 @@ with tempfile.TemporaryDirectory(dir=a.work) as tmp:
   assert status(reply).startswith('Finished.'),status(reply)
   assert fetches.read_text().splitlines()==['https://lists.invalid/second']
   checks.append('Select all/Clear selection honor unavailable tracks; only checked songs are fetched')
+  for changed_key,changed_value in [('urls','https://lists.invalid/different'),('providers',str(root/'different-providers'))]:
+   request('set_providers',str(providers));request('set_urls','https://lists.invalid/slow-list');request('inspect_playlist');request('set_'+changed_key,changed_value)
+   assert state['playlist']==[]
+   until=time.monotonic()+15
+   while True:
+    reply,_=request('status')
+    if next(n for n in nodes(reply['tree']) if n['id']=='download')['action']:break
+    assert time.monotonic()<until;time.sleep(.05)
+   assert state['playlist']==[] and status(reply).startswith('Link changed'),status(reply)
+  request('set_providers',str(providers));assert fetches.read_text().splitlines()==['https://lists.invalid/second']
+  checks.append('changing link or provider clears selections and rejects delayed stale previews without fetching audio')
   hang=providers/'slow';hang.mkdir();(hang/'provider.json').write_text(json.dumps({'name':'slow','hosts':['slow.invalid'],'run':[sys.executable,'main.py'],'timeout_secs':20}));(hang/'main.py').write_text('import time;time.sleep(30)')
   request('set_urls','https://slow.invalid/song');request('download');reply,elapsed=request('cancel');assert elapsed<2 and 'Canceled' in status(reply);checks.append('cancel responds promptly and restores controls')
   reply,_=request('status');assert next(n for n in nodes(reply['tree']) if n['id']=='download')['action'];checks.append('controls usable after cancel')

@@ -1,5 +1,13 @@
 # Client add-on implementation — 2026-12-06
 
+## Current desktop testing patch
+
+Package 0.1.2: feature cards and saved inputs on the left; playlist/conversion/history results on the right; source-reference Library/Lab actions below the results. Changing the link or provider clears old selections, and delayed preview replies cannot populate the new source. Selected feature buttons use the host theme. Fifteen executable GUI checks, 26 CLI checks, three clean-package checks and strict all-target Clippy passed for this binary. The private source-specific adapter remains excluded from source and packages.
+
+Matching desktop host work is draft AMP Verse PR55. Its main navigation exposes installed modules directly, Add-ons & Updates includes external packages in the same list/filter/counts, and verified downloads remain available for installation retries. Stock RC35 does not contain these host changes. The published 0.1.1 package's Available → download/review → Installed path was verified in the real isolated host; settings and the main navigation entry survived reinstall. No household installation was replaced. Android playlist listing/local analysis and physical-device handoff qualification remain unfinished.
+
+## Earlier checkpoints
+
 Testing candidate. Owner authorized GitHub publication on December 6; publication and exact verification are recorded below. Household installations and frozen AMP Verse RC35 assets remain separate.
 
 - Desktop API-2 GUI: URL download, local file selection, MP3/M4A, four bitrates, cancellation, completed-file Lab/Library calls.

@@ -2,10 +2,10 @@
   {
     "id": "amp-downloader",
     "name": "AMP Downloader",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "platform": "windows-x86_64",
     "host_api": 2,
-    "url": "https://github.com/gitwide-cloud/amp-downloader/releases/download/v0.1.1/amp-downloader-windows-x64.ampplugin",
-    "sha256": "0aa2458d97f8401db7fce063512540c37af19f0c068f0d816b3e857d3a26d19c"
+    "url": "https://github.com/gitwide-cloud/amp-downloader/releases/download/v0.1.2/amp-downloader-windows-x64.ampplugin",
+    "sha256": "229ada1011797002d9387033590a6a192109919f191d4de438d59c8b5651f042"
   }
 ]

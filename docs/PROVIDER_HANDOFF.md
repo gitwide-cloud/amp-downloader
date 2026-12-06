@@ -81,7 +81,7 @@ The desktop GUI now has Preview playlist, paged checkboxes, Select all, Clear se
 
 An optional provider request is `{"verb":"list","url":"https://audio.example.invalid/playlist/123"}`. Reply with `{"ok":true,"items":[{"title":"First track","artist":"Artist","url":"https://audio.example.invalid/track/1","available":true}]}`. Use `available:false` and an empty URL for unavailable rows. Each available URL must identify one track.
 
-The current bound is 1000 entries and 500 KB of serialized details, within the existing 1 MiB response limit. Larger lists fail explicitly. The GUI displays 50 tracks per page and retains selections across pages. Unsupported providers should return a clear error for this optional verb. Android still needs a corresponding listing screen/provider implementation.
+The current bound is 1000 entries and 500 KB of serialized details, within the existing 1 MiB response limit. Larger lists fail explicitly. The GUI displays 50 tracks per page and retains selections across pages. A preview is bound to its input link and provider directory: changing either clears its selections, and delayed results from the previous source are discarded. Unsupported providers should return a clear error for this optional verb. Android still needs a corresponding listing screen/provider implementation.
 
 Test that preview performs zero fetches, nothing is initially selected, unavailable entries stay unselected under Select all, and only checked URLs are fetched.
 

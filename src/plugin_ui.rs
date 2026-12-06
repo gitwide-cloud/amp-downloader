@@ -13,18 +13,28 @@ use std::{
 use tokio::task::JoinHandle;
 
 const MAX_MESSAGE: u64 = 1024 * 1024;
+struct ListedPlaylist {
+    source: String,
+    providers: String,
+    items: Vec<crate::provider::process::PlaylistItem>,
+}
 struct Job {
     task: JoinHandle<()>,
     status: Arc<Mutex<String>>,
     completed: Arc<Mutex<Vec<PathBuf>>>,
     picker: bool,
-    listing: Option<Arc<Mutex<Option<Vec<crate::provider::process::PlaylistItem>>>>>,
+    listing: Option<Arc<Mutex<Option<ListedPlaylist>>>>,
 }
 fn label(id: &str, text: &str) -> Value {
     json!({"kind":"label","id":id,"text":text.chars().take(3000).collect::<String>()})
 }
 fn button(id: &str, text: &str, action: &str, enabled: bool) -> Value {
     json!({"kind":"button","id":id,"text":text,"action":if enabled{json!({"name":action,"args":{}})}else{Value::Null}})
+}
+fn feature_button(id: &str, text: &str, action: &str, selected: bool) -> Value {
+    let mut node = button(id, text, action, true);
+    node["value"] = json!(selected);
+    node
 }
 fn input(id: &str, action: &str, value: &str) -> Value {
     json!({"kind":"text_input","id":id,"value":value,"action":{"name":action,"args":{}}})
@@ -86,6 +96,23 @@ fn remember_completed(state: &mut Value, path: &std::path::Path) {
                 history.remove(0);
             }
             state["completed_file"] = value;
+        }
+    }
+}
+fn take_listing(state: &mut Value, job: &Job) {
+    if let Some(listing) = &job.listing {
+        if let Ok(mut slot) = listing.lock() {
+            if let Some(result) = slot.take() {
+                if result.source.trim() == get(state, "urls").trim()
+                    && result.providers == get(state, "providers")
+                {
+                    state["playlist"] = json!(result.items.into_iter().map(|i|json!({"title":i.title,"url":i.url,"artist":i.artist,"available":i.available,"selected":false})).collect::<Vec<_>>());
+                    state["playlist_page"] = json!(0);
+                    state["preview_changed"] = json!(false);
+                } else {
+                    state["preview_changed"] = json!(true);
+                }
+            }
         }
     }
 }
@@ -174,30 +201,22 @@ fn tree(state: &Value, status: &str, running: bool) -> Value {
         "queue" => "queue",
         _ => "downloader",
     };
-    let mut download = vec![button(
+    let mut download = vec![feature_button(
         "download-card",
-        if view == "downloader" {
-            "● Downloader"
-        } else {
-            "Downloader"
-        },
+        "Downloader",
         "view_downloader",
-        true,
+        view == "downloader",
     )];
     download.extend(take(&["url-label", "urls"]));
-    let mut convert = vec![button(
+    let mut convert = vec![feature_button(
         "converter-card",
-        if view == "converter" {
-            "● Converter"
-        } else {
-            "Converter"
-        },
+        "Converter",
         "view_converter",
-        true,
+        view == "converter",
     )];
     convert.extend(take(&["local-label", "local", "browse-local"]));
     let mut results = vec![
-        json!({"kind":"heading","id":"results-title","text":match view { "converter"=>"Convert audio", "history"=>"Downloaded files", _=>"Playlist & link results" }}),
+        json!({"kind":"heading","id":"results-title","text":match view { "converter"=>"Convert audio", "history"=>"Downloaded files", "queue"=>"Current job", _=>"Playlist & link results" }}),
         label("status", status),
     ];
     if view == "queue" {
@@ -315,6 +334,15 @@ async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, messa
         {
             if let Some(value) = action["args"]["value"].as_str() {
                 if value.len() <= 16384 {
+                    if ["urls", "providers"].contains(&key)
+                        && get(state, key).trim() != value.trim()
+                    {
+                        state["playlist"] = json!([]);
+                        state["playlist_page"] = json!(0);
+                        *message =
+                            "Link changed. Preview the current link before choosing songs.".into();
+                        state["preview_changed"] = json!(true);
+                    }
                     state[key] = json!(value);
                 }
             }
@@ -396,7 +424,9 @@ async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, messa
             };
             state["playlist"] = json!([]);
             state["playlist_page"] = json!(0);
+            state["preview_changed"] = json!(false);
             let listing = Arc::new(Mutex::new(None));
+            let providers = get(state, "providers").to_owned();
             let result = listing.clone();
             let status = Arc::new(Mutex::new(
                 "Reading playlist — no audio is being downloaded…".into(),
@@ -407,7 +437,11 @@ async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, messa
                     Ok(items) => {
                         let count = items.len();
                         if let Ok(mut slot) = result.lock() {
-                            *slot = Some(items);
+                            *slot = Some(ListedPlaylist {
+                                source: url,
+                                providers,
+                                items,
+                            });
                         }
                         format!("Playlist loaded · {count} tracks. Check the songs you want, then Download selected.")
                     }
@@ -684,14 +718,7 @@ pub async fn run() -> ExitCode {
             remember_completed(&mut state, &previous);
         }
         if let Some(j) = &job {
-            if let Some(listing) = &j.listing {
-                if let Ok(mut slot) = listing.lock() {
-                    if let Some(items) = slot.take() {
-                        state["playlist"]=json!(items.into_iter().map(|i|json!({"title":i.title,"url":i.url,"artist":i.artist,"available":i.available,"selected":false})).collect::<Vec<_>>());
-                        state["playlist_page"] = json!(0);
-                    }
-                }
-            }
+            take_listing(&mut state, j);
         }
 
         if let Some(j) = &job {
@@ -735,20 +762,18 @@ pub async fn run() -> ExitCode {
             }
             action(&request, &mut state, &mut job, &mut message).await;
         }
-        let status = job
-            .as_ref()
-            .and_then(|j| j.status.lock().ok().map(|s| s.clone()))
-            .unwrap_or_else(|| message.clone());
         if let Some(j) = &job {
-            if let Some(listing) = &j.listing {
-                if let Ok(mut slot) = listing.lock() {
-                    if let Some(items) = slot.take() {
-                        state["playlist"]=json!(items.into_iter().map(|i|json!({"title":i.title,"url":i.url,"artist":i.artist,"available":i.available,"selected":false})).collect::<Vec<_>>());
-                        state["playlist_page"] = json!(0);
-                    }
-                }
-            }
+            take_listing(&mut state, j);
         }
+        let status = if state["preview_changed"] == true
+            && job.as_ref().is_some_and(|j| j.listing.is_some())
+        {
+            "Link changed. Preview the current link before choosing songs.".into()
+        } else {
+            job.as_ref()
+                .and_then(|j| j.status.lock().ok().map(|s| s.clone()))
+                .unwrap_or_else(|| message.clone())
+        };
         // Read completion paths after status: observing Finished must expose its file in the same reply.
         if let Some(j) = &job {
             if let Ok(files) = j.completed.lock() {
