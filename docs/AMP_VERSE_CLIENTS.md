@@ -11,3 +11,7 @@ Android: integrate with the existing signed Lab companion/embedded Full module a
 Reuse the same provider request/response semantics and failure fixtures where the platform permits, with platform-specific execution adapters. Do not introduce a desktop/server relay as a substitute for phone-local operation. Existing music, playlists, pairing and installed applications remain unchanged during development.
 
 Publishing is held for the owner's pre-push fixture review. No RC35 assets are changed.
+
+## Shared To find queue
+
+The owner queued a two-repository playlist-missing-song workflow. AMP Verse sends the list and owns playlist resolution; amp-downloader shows the To find card. See [TO_FIND_INTEGRATION.md](TO_FIND_INTEGRATION.md). This is queued, not a delivered API/card. The existing pre-push review hold remains.
