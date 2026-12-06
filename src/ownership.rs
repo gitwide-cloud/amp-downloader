@@ -1,0 +1,79 @@
+//! Session-local name snapshot. Preview never writes Library or reads audio.
+use crate::name_match::{Index, Name};
+use serde_json::{json, Value};
+use std::io::Read;
+#[derive(Default)]
+pub struct LibraryCheck {
+    key: String,
+    pub index: Option<Index>,
+}
+impl LibraryCheck {
+    pub fn update(&mut self, context: &Value) {
+        let descriptor = &context["library_names"];
+        let key = descriptor.to_string();
+        if key == self.key {
+            return;
+        }
+        self.key = key;
+        self.index = None;
+        if descriptor["schema"] != 1 {
+            return;
+        }
+        let Some(path) = descriptor["path"].as_str() else {
+            return;
+        };
+        let result = (|| -> Result<Index, Box<dyn std::error::Error>> {
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)?
+                .take(64 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() > 64 * 1024 * 1024 {
+                return Err("Library names snapshot too large".into());
+            }
+            let document: Value = serde_json::from_slice(&bytes)?;
+            if document["schema"] != 1
+                || document["revision"] != descriptor["revision"]
+                || document["available"] != true
+            {
+                return Err("Library names snapshot unavailable".into());
+            }
+            let rows: Vec<Name> = serde_json::from_value(document["tracks"].clone())?;
+            Ok(Index::new(rows))
+        })();
+        self.index = result.ok();
+    }
+    pub fn apply(&self, state: &mut Value) {
+        if let Some(rows) = state["playlist"].as_array_mut() {
+            for row in rows {
+                if let Some(index) = &self.index {
+                    let found = index.find(&name(row));
+                    row["ownership"] = json!(found.status);
+                    if row["selection_manual"] != true {
+                        row["selected"] =
+                            json!(found.status == "missing" && row["available"] == true);
+                    }
+                } else {
+                    row["ownership"] = Value::Null;
+                }
+            }
+        }
+    }
+}
+pub fn name(row: &Value) -> Name {
+    Name {
+        title: row["title"].as_str().unwrap_or("").into(),
+        artist: row["artist"].as_str().unwrap_or("").into(),
+        version: row["version"].as_str().unwrap_or("").into(),
+        filename: String::new(),
+    }
+}
+pub fn missing_text(state: &Value) -> String {
+    state["playlist"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["ownership"] == "missing")
+        .map(|r| Index::display(&name(r)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}

@@ -187,6 +187,8 @@ pub struct PlaylistItem {
     pub url: String,
     #[serde(default)]
     pub artist: String,
+    #[serde(default)]
+    pub version: String,
     pub available: bool,
     #[serde(default)]
     pub quality: String,
@@ -235,6 +237,12 @@ fn parse_items(provider: &Provider, value: &Value) -> Result<Vec<PlaylistItem>> 
             title,
             url,
             artist,
+            version: row["version"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(128)
+                .collect(),
             available,
             quality: row["quality"]
                 .as_str()
@@ -278,7 +286,7 @@ pub async fn inspect(provider: &Provider, url: &str) -> Result<Value> {
     let quality = text("quality", 128);
     let mut rows = value.clone();
     if kind == "song" {
-        rows["items"] = json!([{"title":title,"artist":artist,"url":url,"available":true,"quality":quality,"duration":value["duration"]}]);
+        rows["items"] = json!([{"title":title,"artist":artist,"url":url,"available":true,"quality":quality,"version":value["version"],"duration":value["duration"]}]);
     }
     let items = parse_items(provider, &rows)?;
     let artwork = &value["artwork"];

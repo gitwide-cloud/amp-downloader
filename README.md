@@ -48,3 +48,14 @@ python tests/verify_cli.py --exe target/release/amp-downloader.exe
 ```
 
 The verification script uses local generated audio and temporary providers; it does not download music from a remote service. License: MIT.
+
+
+## Optional Library name check
+
+The candidate playlist preview can mark **Have it**, **Might have** and
+**Don't have** using local names only, with version-aware comparison, filters,
+matched-file details and missing-only selection. It requires the compatible
+AMP host and its read-only Library grant; standalone/older hosts show
+**Library check unavailable**. It never analyzes audio or writes to Library
+during preview. See [integration and tests](docs/LIBRARY_NAME_CHECK.md) for
+current platform qualification; source availability is not an app release.

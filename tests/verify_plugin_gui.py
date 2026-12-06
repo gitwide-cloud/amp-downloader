@@ -7,7 +7,7 @@ def nodes(tree):
  for child in tree.get('children',[]):yield from nodes(child)
 class Client:
  def __init__(self,state=None):
-  self.state=state or {};self.sequence=0;self.grants=[];self.events=queue.Queue();self.replies=queue.Queue()
+  self.state=state or {};self.context={};self.sequence=0;self.grants=[];self.events=queue.Queue();self.replies=queue.Queue()
   self.proc=subprocess.Popen([str(a.exe),'--amp-plugin'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,encoding='utf8')
   def read():
    for line in self.proc.stdout:
@@ -16,9 +16,9 @@ class Client:
   threading.Thread(target=read,daemon=True).start()
  def request(self,name=None,value=None,**args):
   self.sequence+=1
-  request={'request_id':self.sequence,'host_api':2,'deadline_ms':5000,'type':'action' if name else 'render','state':self.state,'context':{},'grants':self.grants,'viewport':{'w':1000,'h':700}}
+  request={'request_id':self.sequence,'host_api':2,'deadline_ms':5000,'type':'action' if name else 'render','state':self.state,'context':self.context,'grants':self.grants,'viewport':{'w':1000,'h':700}}
   if name:
-   if value is not None:args['value']=value
+   if value is not None:args={'args':args,'value':value}
    request['action']={'name':name,'args':args}
   started=time.monotonic();self.proc.stdin.write(json.dumps(request)+'\n');self.proc.stdin.flush();reply=self.replies.get(timeout=5)
   assert reply['request_id']==self.sequence
@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory(dir=a.work) as temporary:
  import struct,zlib
  def chunk(kind,data):return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
  thumbnail=list(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',1,1,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b'\x00\xff\x00\x00'))+chunk(b'IEND',b''))
+ corpus=json.loads((Path(__file__).parent/'name_matches.json').read_text(encoding='utf-8'));ownership_rows=[dict(c['name'],url=f'https://gui.invalid/owned-{i}',available=True) for i,c in enumerate(corpus['cases'])]
  body=f"""import json,sys,shutil,time
 from pathlib import Path
 r=json.load(sys.stdin);verb=r['verb'];url=r.get('url','');slug=url.rsplit('/',1)[-1]
@@ -48,6 +49,7 @@ if verb=='inspect':
  playlist=slug=='playlist'
  result={{'ok':True,'kind':'playlist' if playlist else 'song','title':'Fixture playlist' if playlist else slug,'artist':'Fixture artist','quality':'128 kbps source','artwork':{{'mime':'image/png','bytes':{thumbnail!r}}}}}
  if playlist:result['items']=[{{'title':'First','artist':'Artist one','url':'https://gui.invalid/first','available':True}},{{'title':'Second','url':'https://gui.invalid/second','available':True}},{{'title':'Missing','url':'','available':False}}]
+ if slug=='owned':result.update(kind='playlist',items={ownership_rows!r})
  print(json.dumps(result))
 elif verb=='resolve':print(json.dumps({{'ok':True,'id':slug,'title':slug,'container':'wav'}}))
 elif verb=='fetch':
@@ -58,7 +60,7 @@ elif verb=='fetch':
  print(json.dumps({{'ok':True}}))
 else:print(json.dumps({{'ok':True}}))
 """
- (provider/'main.py').write_text(body);(provider/'provider.json').write_text(json.dumps({'name':'fixture','hosts':['gui.invalid'],'run':[sys.executable,'main.py'],'timeout_secs':10}))
+ (provider/'main.py').write_text(body,encoding='utf-8');(provider/'provider.json').write_text(json.dumps({'name':'fixture','hosts':['gui.invalid'],'run':[sys.executable,'main.py'],'timeout_secs':10}))
  client=Client()
  try:
   reply,_=client.request();left=reply['tree']['children'][0];leftids={n['id'] for n in nodes(left)}
@@ -100,7 +102,7 @@ else:print(json.dumps({{'ok':True}}))
   checks.append('new source never inherits another job progress or completed-file actions')
   inspect('playlist');assert len(client.state['playlist'])==3 and not any(i['selected'] for i in client.state['playlist'])
   prior=fetches.read_text();client.request('select_all');assert [i['selected'] for i in client.state['playlist']]==[True,True,False]
-  client.request('select_none');client.request('select_track',True,index=1);client.request('start_download');playlist_job=client.state['selected_job']
+  client.request('select_none');client.request('select_track',True,index=1);client.request();assert client.state['playlist'][1]['selected'], 'host-shaped checkbox action must survive render';client.request('start_download');playlist_job=client.state['selected_job']
   client.wait(lambda s:record(playlist_job)['phase']=='Finished')
   assert fetches.read_text()==prior+'https://gui.invalid/second\n'
   checks.append('playlist selections exclude unavailable rows and fetch only checked songs')
@@ -132,6 +134,24 @@ else:print(json.dumps({{'ok':True}}))
   assert 'Inspection unavailable' in next(n for n in nodes(reply['tree']) if n['id']=='status')['text']
   assert verbs.read_text().splitlines().count('list')==0
   checks.append('unsupported inspection reports failure without silently changing provider verbs')
+  snapshot=root/'library-names.json';document={'schema':1,'revision':'one','available':True,'tracks':[{'artist':'Unrelated','title':f'Other {i}','filename':f'{i}.mp3'} for i in range(600)]+corpus['library']};snapshot.write_text(json.dumps(document),encoding='utf-8')
+  client.context={'library_names':{'schema':1,'revision':'one','path':str(snapshot)}};client.grants.append('library.read');prior=fetches.read_text()
+  reply=inspect('owned');expected=[c['status'] for c in corpus['cases']]
+  assert [r['ownership'] for r in client.state['playlist']]==expected
+  assert [r['selected'] for r in client.state['playlist']]==[v=='missing' for v in expected]
+  count=next(n for n in nodes(reply['tree']) if n['id']=='ownership-counts')['text'];assert count==f"{expected.count('have')} have · {expected.count('maybe')} might have · {expected.count('missing')} missing"
+  checks.append('shared fixture playlist has correct ownership counts/colors and missing-only defaults')
+  client.request('filter_have');reply,_=client.request();assert len([n for n in nodes(reply['tree']) if n['kind']=='ownership_toggle'])==expected.count('have')
+  client.request('filter_maybe');reply,_=client.request();assert len([n for n in nodes(reply['tree']) if n['kind']=='ownership_toggle'])==expected.count('maybe')
+  client.request('filter_missing');reply,_=client.request();assert len([n for n in nodes(reply['tree']) if n['kind']=='ownership_toggle'])==expected.count('missing')
+  client.request('filter_all');reply,_=client.request('expand_match',index=0);assert any(n['id']=='matched-0-0' and 'crazy.mp3' in n['text'] for n in nodes(reply['tree']))
+  copied=next(n for n in nodes(reply['tree']) if n['id']=='copy-missing')['value'];assert copied=='Other - Missing Song\nStranger - September'
+  assert fetches.read_text()==prior and not reply['calls'];checks.append('filters, expandable Library matches and copy list work without fetches or Library writes')
+  client.request('select_track',True,index=0);client.request('select_track',True,index=1);client.request('select_track',False,index=1);client.request();assert client.state['playlist'][0]['selected'] and not client.state['playlist'][1]['selected']
+  snapshot.write_text('invalid',encoding='utf-8');client.request();assert client.state['playlist'][0]['ownership']=='have','session cache must not reread on render'
+  document.update(revision='two',tracks=[]);snapshot.write_text(json.dumps(document),encoding='utf-8');client.context['library_names']['revision']='two';client.request();assert all(r['ownership']=='missing' for r in client.state['playlist']) and client.state['playlist'][0]['selected'] and not client.state['playlist'][1]['selected']
+  client.request('select_missing');assert all(r['selected'] for r in client.state['playlist']);checks.append('Library change refreshes name cache without overwriting manual selections')
+  client.context={};reply,_=client.request();assert any(n['id']=='ownership-unavailable' for n in nodes(reply['tree'])) and not any(n['kind']=='ownership_toggle' for n in nodes(reply['tree']));checks.append('older or unavailable hosts show an uncolored preview and explicit unavailable message')
   saved=json.loads(json.dumps(client.state));saved['transfers'][-1]['phase']='Downloading';before=fetches.read_text();client.close();client=None
   restored=Client(saved)
   try:

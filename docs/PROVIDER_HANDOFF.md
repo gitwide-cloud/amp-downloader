@@ -172,3 +172,11 @@ unfinished jobs show Interrupted and require explicit retry. Folder and
 Library/Lab actions are scoped to the completed job, using source references.
 The batch Library call requires the same Library permission and validates every
 path before saving references. It does not copy audio or write music tags.
+
+
+## Ownership preview
+
+Include truthful `artist`, `title` and optional `version` in inspection items.
+Do not invent version labels or resolve/download audio for Library matching.
+AMP performs a separate local name comparison; providers do not receive the
+Library snapshot. See [Library name checking](LIBRARY_NAME_CHECK.md).

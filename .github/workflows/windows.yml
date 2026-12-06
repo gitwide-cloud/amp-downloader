@@ -13,6 +13,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify Android name matcher with shared fixtures
+        shell: pwsh
+        run: python tests/verify_name_matches.py --jdk "$env:JAVA_HOME"
       - name: Install converter for local-audio tests
         shell: pwsh
         run: choco install ffmpeg --no-progress -y

@@ -126,8 +126,12 @@ fn take_listing(state: &mut Value, job: &Job) {
                     && result.providers == get(state, "providers")
                 {
                     let single = result.summary["kind"] == "song";
-                    state["playlist"] = json!(result.items.into_iter().map(|i|json!({"title":i.title,"url":i.url,"artist":i.artist,"available":i.available,"quality":i.quality,"duration":i.duration,"selected":single && i.available})).collect::<Vec<_>>());
-                    state["inspection"] = result.summary;
+                    state["playlist"] = json!(result.items.into_iter().map(|i|json!({"title":i.title,"url":i.url,"artist":i.artist,"version":i.version,"available":i.available,"quality":i.quality,"duration":i.duration,"selected":single && i.available})).collect::<Vec<_>>());
+                    let mut summary = result.summary;
+                    if let Some(object) = summary.as_object_mut() {
+                        object.remove("items");
+                    }
+                    state["inspection"] = summary;
                     state["playlist_page"] = json!(0);
                     state["preview_changed"] = json!(false);
                 } else {
@@ -205,7 +209,12 @@ fn file_actions(prefix: &str, job: Option<u64>, has_file: bool) -> Value {
         icon(&format!("{prefix}-lab"),"Send to Lab","lab","send_lab",args,true,has_file)
     ]})
 }
-fn tree(state: &Value, status: &str, running: bool) -> Value {
+fn tree(
+    state: &Value,
+    status: &str,
+    running: bool,
+    library: &crate::ownership::LibraryCheck,
+) -> Value {
     let view = get(state, "view");
     let records = state["transfers"].as_array().cloned().unwrap_or_default();
     let active = records
@@ -374,14 +383,97 @@ fn tree(state: &Value, status: &str, running: bool) -> Value {
                     chosen > 0 && !running,
                 ));
                 if info["kind"] == "playlist" {
-                    let page = state["playlist_page"].as_u64().unwrap_or(0) as usize;
+                    let filter = if library.index.is_some() {
+                        get(state, "ownership_filter")
+                    } else {
+                        "all"
+                    };
+                    let visible_count = items
+                        .iter()
+                        .filter(|r| {
+                            filter.is_empty()
+                                || filter == "all"
+                                || r["ownership"].as_str() == Some(filter)
+                        })
+                        .count();
+                    let page = (state["playlist_page"].as_u64().unwrap_or(0) as usize)
+                        .min(visible_count.saturating_sub(1) / 50);
+                    if library.index.is_some() {
+                        let have = items.iter().filter(|r| r["ownership"] == "have").count();
+                        let maybe = items.iter().filter(|r| r["ownership"] == "maybe").count();
+                        let missing = items.iter().filter(|r| r["ownership"] == "missing").count();
+                        body.push(label(
+                            "ownership-counts",
+                            &format!("{have} have · {maybe} might have · {missing} missing"),
+                        ));
+                        body.push(json!({"kind":"row","id":"ownership-filters","children":[button("owned-all","All","filter_all",true),button("owned-missing","Missing","filter_missing",true),button("owned-maybe","Might have","filter_maybe",true),button("owned-have","Have","filter_have",true)]}));
+                        body.push(json!({"kind":"row","id":"ownership-actions","children":[button("select-missing","Select missing only","select_missing",!running),{"kind":"copy_text","id":"copy-missing","text":"Copy missing list","value":crate::ownership::missing_text(state)}]}));
+                    } else {
+                        body.push(label("ownership-unavailable", "Library check unavailable"));
+                    }
                     body.push(label(
                         "playlist-count",
                         &format!("{} songs · {chosen} selected", items.len()),
                     ));
-                    body.push(json!({"kind":"row","id":"selection-actions","children":[button("select-all","Select all","select_all",!running),button("select-none","Clear selection","select_none",!running),button("previous-page","Previous","previous_page",page>0),button("next-page","Next","next_page",(page+1)*50<items.len())]}));
-                    for (index, item) in items.iter().enumerate().skip(page * 50).take(50) {
-                        body.push(json!({"kind":"toggle","id":format!("playlist-{index}"),"text":format!("{} · {}{}",item["title"].as_str().unwrap_or("Untitled"),item["artist"].as_str().unwrap_or(""),if item["available"]==false{" (unavailable)"}else{""}),"value":item["selected"]==true,"action":if item["available"]==true{json!({"name":"select_track","args":{"index":index}})}else{Value::Null}}));
+                    body.push(json!({"kind":"row","id":"selection-actions","children":[button("select-all","Select all","select_all",!running),button("select-none","Clear selection","select_none",!running),button("previous-page","Previous","previous_page",page>0),button("next-page","Next","next_page",(page+1)*50<visible_count)]}));
+                    let visible = items
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, r)| {
+                            filter.is_empty()
+                                || filter == "all"
+                                || r["ownership"].as_str() == Some(filter)
+                        })
+                        .collect::<Vec<_>>();
+                    let page = page.min(visible.len().saturating_sub(1) / 50);
+                    for (index, item) in visible.into_iter().skip(page * 50).take(50) {
+                        let owned = item["ownership"].as_str();
+                        let badge = match owned {
+                            Some("have") => "Have it · ",
+                            Some("maybe") => "Might have · ",
+                            Some("missing") => "Don't have · ",
+                            _ => "",
+                        };
+                        body.push(json!({"kind":if owned.is_some(){"ownership_toggle"}else{"toggle"},"id":format!("playlist-{index}"),"text":format!("{badge}{} · {}{}",item["title"].as_str().unwrap_or("Untitled"),item["artist"].as_str().unwrap_or(""),if item["available"]==false{" (unavailable)"}else{""}),"value":if owned.is_some(){json!({"status":owned,"selected":item["selected"]==true})}else{json!(item["selected"]==true)},"action":if item["available"]==true{json!({"name":"select_track","args":{"index":index}})}else{Value::Null}}));
+                        if matches!(owned, Some("have" | "maybe")) {
+                            let mut expand = button(
+                                &format!("match-{index}"),
+                                if item["match_expanded"] == true {
+                                    "Hide Library match"
+                                } else {
+                                    "Show Library match"
+                                },
+                                "expand_match",
+                                true,
+                            );
+                            expand["action"]["args"] = json!({"index":index});
+                            body.push(expand);
+                            if item["match_expanded"] == true {
+                                if let Some(indexer) = &library.index {
+                                    for (n, matched) in indexer
+                                        .find(&crate::ownership::name(item))
+                                        .matches
+                                        .iter()
+                                        .enumerate()
+                                    {
+                                        body.push(label(
+                                            &format!("matched-{index}-{n}"),
+                                            &format!(
+                                                "{} - {}{} · {}",
+                                                matched.artist,
+                                                matched.title,
+                                                if matched.version.is_empty() {
+                                                    String::new()
+                                                } else {
+                                                    format!(" ({})", matched.version)
+                                                },
+                                                matched.filename
+                                            ),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 results.push(card("inspected-source", body));
@@ -456,6 +548,24 @@ async fn action(
         if let Some(old) = job.take() {
             old.task.abort();
         }
+    }
+    if let Some(filter) = name.strip_prefix("filter_") {
+        if ["all", "missing", "maybe", "have"].contains(&filter) {
+            state["ownership_filter"] = json!(filter);
+            state["playlist_page"] = json!(0);
+        }
+        return;
+    }
+    if name == "expand_match" {
+        if let Some(index) = action["args"]["index"].as_u64() {
+            if let Some(row) = state["playlist"]
+                .as_array_mut()
+                .and_then(|r| r.get_mut(index as usize))
+            {
+                row["match_expanded"] = json!(row["match_expanded"] != true);
+            }
+        }
+        return;
     }
     if name == "clear_url" {
         state["urls"] = json!("");
@@ -628,13 +738,16 @@ async fn action(
         }
         return;
     }
-    if matches!(name, "select_all" | "select_none" | "select_track") {
+    if matches!(
+        name,
+        "select_all" | "select_none" | "select_track" | "select_missing"
+    ) {
         if job.as_ref().is_some_and(|j| j.running()) {
             return;
         }
         if let Some(rows) = state["playlist"].as_array_mut() {
             if name == "select_track" {
-                if let Some(index) = action["args"]["index"]
+                if let Some(index) = action["args"]["args"]["index"]
                     .as_u64()
                     .and_then(|v| usize::try_from(v).ok())
                 {
@@ -642,12 +755,18 @@ async fn action(
                         if row["available"] == true {
                             row["selected"] =
                                 json!(action["args"]["value"].as_bool().unwrap_or(false));
+                            row["selection_manual"] = json!(true);
                         }
                     }
                 }
             } else {
                 for row in rows {
-                    row["selected"] = json!(name == "select_all" && row["available"] == true);
+                    row["selected"] = json!(
+                        (name == "select_all"
+                            || name == "select_missing" && row["ownership"] == "missing")
+                            && row["available"] == true
+                    );
+                    row["selection_manual"] = json!(true);
                 }
             }
         }
@@ -655,9 +774,16 @@ async fn action(
     }
     if matches!(name, "previous_page" | "next_page") {
         let page = state["playlist_page"].as_u64().unwrap_or(0);
-        let pages = state["playlist"]
-            .as_array()
-            .map_or(0, |r| r.len().saturating_sub(1) / 50) as u64;
+        let filter = get(state, "ownership_filter");
+        let pages = state["playlist"].as_array().map_or(0, |rows| {
+            rows.iter()
+                .filter(|r| {
+                    filter.is_empty() || filter == "all" || r["ownership"].as_str() == Some(filter)
+                })
+                .count()
+                .saturating_sub(1)
+                / 50
+        }) as u64;
         state["playlist_page"] = json!(if name == "previous_page" {
             page.saturating_sub(1)
         } else {
@@ -878,7 +1004,10 @@ async fn action(
             }
             #[cfg(windows)]
             {
-                if let Err(e) = std::process::Command::new("explorer.exe").arg(path.to_string_lossy().replace('/', "\\")).spawn() {
+                if let Err(e) = std::process::Command::new("explorer.exe")
+                    .arg(path.to_string_lossy().replace('/', "\\"))
+                    .spawn()
+                {
                     *message = format!("Cannot open folder: {e}");
                 }
             }
@@ -893,6 +1022,7 @@ async fn action(
 pub async fn run() -> ExitCode {
     let mut input = io::stdin().lock();
     let mut queue: Option<transfers::Queue> = None;
+    let mut library = crate::ownership::LibraryCheck::default();
     let mut job: Option<Job> = None;
     let mut message = "Ready. Paste a link to begin.".to_string();
     loop {
@@ -917,6 +1047,7 @@ pub async fn run() -> ExitCode {
         }
         let mut state = request["state"].clone();
         defaults(&mut state);
+        library.update(&request["context"]);
         let transfers = queue.get_or_insert_with(|| transfers::Queue::restore(&state["transfers"]));
         state["transfers"] = transfers.snapshot();
         for path in transfers.completed() {
@@ -1024,7 +1155,8 @@ pub async fn run() -> ExitCode {
         }
         let running = job.as_ref().is_some_and(|j| j.running());
         state["inspecting"] = json!(running);
-        let reply = json!({"request_id":id,"tree":tree(&state,&status,running),"state":state,"calls":calls});
+        library.apply(&mut state);
+        let reply = json!({"request_id":id,"tree":tree(&state,&status,running,&library),"state":state,"calls":calls});
         if !send(&reply) {
             break;
         }

@@ -1,5 +1,39 @@
 # Client add-on implementation — 2026-12-06
 
+## Name-only Library ownership preview
+
+Implemented the requested recording-name check on desktop and Android source:
+Have it / Might have / Don't have, counts, missing-only defaults, match details,
+filters, explicit missing-only selection and copied missing list. Tags take
+precedence; versions and featured artists remain separate. An inferred artist
+from an upload title stays a possible match and cannot override a valid tagged
+artist/title. This does not use repeat-avoidance identity or analyze audio.
+Preview emits no Library write calls; the existing Send to Library is separate.
+
+The checkbox reset was an action-envelope bug: the host supplies the row index
+at args.args.index, while the add-on read args.index. The regression fixture now
+uses the actual host message shape. Manual checked and unchecked choices survive
+redraws, filters and Library revision changes. Automatic defaults follow owned
+status only for rows the user has not changed.
+
+Qualification: 19 executable desktop workflows; 26 CLI regressions; seven Rust
+unit tests; shared Rust/Java name fixtures (18 cases); ten host UI/protocol/grant
+tests; strict Clippy for host/add-on; clean package checks (4); Android APK build
+and lint; host Android Java compile and permission-resource compile. Cached
+200/20,000 name comparison measured about 4 ms Rust and 5–7 ms Java locally.
+
+Native visual check: isolated Library reports 5 have, 1 might, 143 missing on
+its 149-row preview. Green and yellow rows show the matched Library filename;
+a manually checked green row remains checked after refresh, then was restored.
+No song was downloaded, analyzed, retagged or sent to Library by this test.
+
+Desktop local candidate requires the matching host source. Public package and
+catalog remain 0.1.2; no new release or household install was published. Android
+candidate is version 0.1.3/code3, debug-built only. Phone permission/ContentObserver
+IPC and selected-download runtime checks remain unqualified on a physical phone;
+there has been no USB installation. [Contract](LIBRARY_NAME_CHECK.md).
+
+
 ## Contextual Downloader redesign — candidate, not installed
 
 Minimal left cards now open one detailed workflow on the right. URL X clears;

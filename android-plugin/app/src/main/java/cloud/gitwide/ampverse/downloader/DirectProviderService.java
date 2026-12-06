@@ -24,7 +24,7 @@ public final class DirectProviderService extends Service {
    try{
     String url=request.optString("url");
     if(verb.equals("ping")){}
-    else if(verb.equals("resolve")){result.put("title",next.resolve(url));result.put("id",url);}
+    else if(verb.equals("resolve")||verb.equals("inspect")){result.put("title",next.resolve(url));result.put("id",url);if(verb.equals("inspect"))result.put("kind","song").put("quality","Direct audio; source bitrate not supplied");}
     else if(verb.equals("fetch")){
      if(descriptor==null)throw new IllegalArgumentException("Missing download output");
      try(ParcelFileDescriptor.AutoCloseOutputStream out=new ParcelFileDescriptor.AutoCloseOutputStream(descriptor)){

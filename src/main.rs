@@ -1,4 +1,6 @@
 mod engine;
+mod name_match;
+mod ownership;
 mod plugin_ui;
 mod provider;
 mod template;
