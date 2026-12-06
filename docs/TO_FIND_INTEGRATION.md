@@ -3,7 +3,7 @@
 Owner addition, December 6, 2026. Queued cross-repository contract; not an
 implemented feature. This covers **AMP Verse and amp-downloader**. Schedule
 with AMP Verse Task41 after its shared identity/playlist prerequisites.
-Existing private-provider exclusions and pre-push fixture review hold remain.
+Keep private-provider exclusions and follow the repository's current publication and fixture-review instructions. Earlier unpublished/hold notes are historical; verify current delivery status before publishing.
 
 AMP Verse sends missing (red) playlist occurrences through its add-on API;
 amber other versions are included only when the user selects that option.
@@ -38,3 +38,13 @@ cues, preparation or household installs are changed by this task definition.
 
 ## Verified implementation constraint
 AMP's current crates/amp-core/src/song_identity.rs is repeat-avoidance identity: it intentionally ignores mix/edit and featured-credit distinctions. It must not be reused as an exact To find recording matcher. Task31 permanent identity and Task41 version-aware confirmation remain prerequisites. These are source observations, not an implemented matching service.
+
+## Host Library-save integration
+
+When the host's downloader-launcher work is combined with AMP Task25, migrate
+LibraryImportActivity from the old two-argument LibraryStore.write to a
+captured LibraryStore.snapshot and write(context, snapshot, items). Capture
+the snapshot before adding the new reference, retain duplicate/source checks,
+and preserve the clear conflict result. Do not restore a blind whole-Library
+overload to make the branch compile. This is an integration requirement; the
+separate host worktree has not been edited by this documentation change.
