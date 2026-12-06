@@ -151,7 +151,7 @@ else:print(json.dumps({{'ok':True}}))
   snapshot.write_text('invalid',encoding='utf-8');client.request();assert client.state['playlist'][0]['ownership']=='have','session cache must not reread on render'
   document.update(revision='two',tracks=[]);snapshot.write_text(json.dumps(document),encoding='utf-8');client.context['library_names']['revision']='two';client.request();assert all(r['ownership']=='missing' for r in client.state['playlist']) and client.state['playlist'][0]['selected'] and not client.state['playlist'][1]['selected']
   client.request('select_missing');assert all(r['selected'] for r in client.state['playlist']);checks.append('Library change refreshes name cache without overwriting manual selections')
-  client.context={};reply,_=client.request();assert any(n['id']=='ownership-unavailable' for n in nodes(reply['tree'])) and not any(n['kind']=='ownership_toggle' for n in nodes(reply['tree']));checks.append('older or unavailable hosts show an uncolored preview and explicit unavailable message')
+  client.request('filter_have');client.context={};reply,_=client.request();assert client.state['ownership_filter']=='all';assert any(n['id']=='ownership-unavailable' for n in nodes(reply['tree'])) and not any(n['kind']=='ownership_toggle' for n in nodes(reply['tree']));checks.append('older or unavailable hosts show an uncolored preview and explicit unavailable message')
   saved=json.loads(json.dumps(client.state));saved['transfers'][-1]['phase']='Downloading';before=fetches.read_text();client.close();client=None
   restored=Client(saved)
   try:

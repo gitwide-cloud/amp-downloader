@@ -43,6 +43,9 @@ impl LibraryCheck {
         self.index = result.ok();
     }
     pub fn apply(&self, state: &mut Value) {
+        if self.index.is_none() {
+            state["ownership_filter"] = json!("all");
+        }
         if let Some(rows) = state["playlist"].as_array_mut() {
             for row in rows {
                 if let Some(index) = &self.index {
