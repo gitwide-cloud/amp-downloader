@@ -1,5 +1,23 @@
 # Client add-on implementation — 2026-12-06
 
+## Contextual Downloader redesign — candidate, not installed
+
+Minimal left cards now open one detailed workflow on the right. URL X clears;
+check explicitly inspects a song/playlist before downloading. The result shows
+provider metadata, optional artwork, truthful source quality, output settings
+and Start download. Queue records have independent progress, cancellation,
+retry, Explorer, Library and Lab actions. Background updates are pushed through
+a read-only invalidation event; the matching host renderer is required.
+
+Final standalone release binary: 14 executable workflow checks and 26 CLI
+checks passed on December 6, including actual conversions, immutable queued
+settings, selected-only playlist download and source preservation. This replaces
+the earlier 15-check GUI suite with checks for the requested workflow. No private
+provider is included. Host tests/build and rendered visual acceptance remain
+pending; this source has not replaced package 0.1.2 or the running app. Android
+has not received this revised layout yet.
+
+
 ## Current desktop testing patch
 
 Package 0.1.2: feature cards and saved inputs on the left; playlist/conversion/history results on the right; source-reference Library/Lab actions below the results. Changing the link or provider clears old selections, and delayed preview replies cannot populate the new source. Selected feature buttons use the host theme. Fifteen executable GUI checks, 26 CLI checks, three clean-package checks and strict all-target Clippy passed for this binary. The private source-specific adapter remains excluded from source and packages.

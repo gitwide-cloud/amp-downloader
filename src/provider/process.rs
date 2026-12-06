@@ -188,10 +188,17 @@ pub struct PlaylistItem {
     #[serde(default)]
     pub artist: String,
     pub available: bool,
+    #[serde(default)]
+    pub quality: String,
+    #[serde(default)]
+    pub duration: Option<f64>,
 }
 /// Optional provider operation. Listing never fetches audio.
 pub async fn list(provider: &Provider, url: &str) -> Result<Vec<PlaylistItem>> {
     let value = call(provider, json!({"verb":"list","url":url})).await?;
+    parse_items(provider, &value)
+}
+fn parse_items(provider: &Provider, value: &Value) -> Result<Vec<PlaylistItem>> {
     let rows = value["items"]
         .as_array()
         .ok_or_else(|| fail(provider, "playlist response has no items"))?;
@@ -229,6 +236,15 @@ pub async fn list(provider: &Provider, url: &str) -> Result<Vec<PlaylistItem>> {
             url,
             artist,
             available,
+            quality: row["quality"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(128)
+                .collect(),
+            duration: row["duration"]
+                .as_f64()
+                .filter(|v| v.is_finite() && *v >= 0.),
         });
     }
     if serde_json::to_vec(&items)?.len() > 500_000 {
@@ -238,4 +254,50 @@ pub async fn list(provider: &Provider, url: &str) -> Result<Vec<PlaylistItem>> {
         ));
     }
     Ok(items)
+}
+
+/// One explicit inspection operation; it never silently switches to another verb.
+pub async fn inspect(provider: &Provider, url: &str) -> Result<Value> {
+    let value = call(provider, json!({"verb":"inspect","url":url})).await?;
+    let kind = value["kind"]
+        .as_str()
+        .ok_or_else(|| fail(provider, "Inspection requires song or playlist kind"))?;
+    if !matches!(kind, "song" | "playlist") {
+        return Err(fail(provider, "Unsupported inspection kind"));
+    }
+    let text = |key: &str, limit: usize| {
+        value[key]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .take(limit)
+            .collect::<String>()
+    };
+    let title = text("title", 256);
+    let artist = text("artist", 128);
+    let quality = text("quality", 128);
+    let mut rows = value.clone();
+    if kind == "song" {
+        rows["items"] = json!([{"title":title,"artist":artist,"url":url,"available":true,"quality":quality,"duration":value["duration"]}]);
+    }
+    let items = parse_items(provider, &rows)?;
+    let artwork = &value["artwork"];
+    let art = if matches!(artwork["mime"].as_str(), Some("image/png" | "image/jpeg"))
+        && artwork["bytes"].as_array().is_some_and(|a| {
+            !a.is_empty()
+                && a.len() <= 49_152
+                && a.iter().all(|v| v.as_u64().is_some_and(|b| b <= 255))
+        }) {
+        artwork.clone()
+    } else {
+        Value::Null
+    };
+    let result = json!({"kind":kind,"title":title,"artist":artist,"quality":quality,"artwork":art,"items":items});
+    if serde_json::to_vec(&result)?.len() > 250_000 {
+        return Err(fail(
+            provider,
+            "Inspection is too large; choose a smaller playlist",
+        ));
+    }
+    Ok(result)
 }

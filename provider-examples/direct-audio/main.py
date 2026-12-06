@@ -16,6 +16,10 @@ def audio_type(reply):
 def main():
  req=json.loads(sys.stdin.readline());verb=req.get('verb')
  if verb=='ping':return {'ok':True}
+ if verb=='inspect':
+  with response(req['url']) as reply:container=audio_type(reply)
+  title=Path(urllib.parse.unquote(urllib.parse.urlsplit(req['url']).path)).stem or 'Audio'
+  return {'ok':True,'kind':'song','title':title,'quality':container.upper()+' source; bitrate not provided'}
  if verb=='resolve':
   with response(req['url']) as reply:
    container=audio_type(reply)

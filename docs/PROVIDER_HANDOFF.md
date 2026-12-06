@@ -146,4 +146,29 @@ Useful tests: `tests/verify_cli.py`, `tests/verify_plugin_gui.py`, `tests/verify
 
 ## Outstanding host work
 
-Desktop source handoffs compile and their capability/source-persistence tests pass. The updated host is not a published release. Android reference import reads embedded tags, but local DJ analysis and online metadata enrichment are not implemented; do not substitute a server or falsely show analysis complete. The desktop API-2 GUI still requires Check result for a fresh status view. These host limits are separate from adding a new provider.
+Desktop source handoffs compile and their capability/source-persistence tests pass. The updated host is not a published release. Android reference import reads embedded tags, but local DJ analysis and online metadata enrichment are not implemented; do not substitute a server or falsely show analysis complete. The revised desktop GUI uses read-only invalidate events for progress refresh; it requires the corresponding host change in PR55. Older hosts do not implement that event. These host limits are separate from adding a new provider.
+
+
+## Explicit inspection and queued GUI jobs (candidate)
+
+The check button sends `inspect` with the URL. Providers return `ok:true`,
+`kind` (`song` or `playlist`), title, artist, source quality and `items`.
+Playlist items contain id, title, URL and optional artist, quality and duration.
+A single song uses the same item shape. Inspection must not fetch audio.
+Unsupported inspection fails visibly; the UI does not try another verb.
+Optional artwork is an object with mime (`image/png` or `image/jpeg`) and a
+bytes array, at most 49,152 bytes; the host checks decoded dimensions.
+
+A provider remains a subprocess using the existing request/response protocol.
+The add-on, rather than the provider, sends the separate host notification
+`{"event":"invalidate"}` after state changes. This event carries no calls or
+permissions. The host coalesces notifications into a render request; no status
+timer is used.
+
+Each queued job captures its source, selected items, output folder, format and
+bitrate. Later draft changes cannot change queued work. Transfers run serially;
+failure or cancellation of one job does not cancel its successors. Restored
+unfinished jobs show Interrupted and require explicit retry. Folder and
+Library/Lab actions are scoped to the completed job, using source references.
+The batch Library call requires the same Library permission and validates every
+path before saving references. It does not copy audio or write music tags.
