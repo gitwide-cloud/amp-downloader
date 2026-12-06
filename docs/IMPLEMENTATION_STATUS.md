@@ -1,6 +1,6 @@
 # Client add-on implementation — 2026-12-06
 
-Source-only candidate. No GitHub push, release or household installation in this pass.
+Testing candidate. Owner authorized GitHub publication on December 6; publication and exact verification are recorded below. Household installations and frozen AMP Verse RC35 assets remain separate.
 
 - Desktop API-2 GUI: URL download, local file selection, MP3/M4A, four bitrates, cancellation, completed-file Lab/Library calls.
 - Thirteen executable GUI checks pass, including real conversion/decode, source preservation, overwrite refusal and granted/ungranted handoff protocol.
@@ -17,3 +17,5 @@ Do not present host compilation or protocol fixture success as a phone runtime t
 Pixel 7 connected: cloud.gitwide.ampverse is RC33/versionCode77; no LAB_ADDON activities or downloader package are installed. No phone installation or update was performed. New candidate is debug-signed and not in the normal updater catalog.
 
 Desktop optional playlist listing is implemented: paged unchecked track rows, Select all/Clear selection, unavailable-row protection and selected-only fetching. Its two new executable GUI checks pass. Generic protocol details are in PROVIDER_HANDOFF.md. Android does not yet implement this listing screen.
+
+Real 50-track owner-authorized dataset: all downloads and audio decode checks passed; order-preserving normal playlist and no-copy source reference checks passed. Source metadata stays unreviewed and source MP3 tags unchanged. Actual desktop checkbox and Lab waveform handoff verified. Library navigation in isolated add-ons-only view remains unqualified. No publication or household update.

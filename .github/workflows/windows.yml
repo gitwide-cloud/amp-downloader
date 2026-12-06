@@ -25,6 +25,11 @@ jobs:
         run: |
           $env:Path = "C:\ProgramData\chocolatey\bin;$env:Path"
           python tests/verify_cli.py --exe target/release/amp-downloader.exe
+      - name: Verify graphical workflow with local fixtures
+        shell: pwsh
+        run: |
+          $converter = (Get-Command ffmpeg.exe).Source
+          python tests/verify_plugin_gui.py --exe target/release/amp-downloader.exe --converter $converter
       - uses: actions/upload-artifact@v4
         with:
           name: amp-downloader-windows-x64

@@ -36,6 +36,9 @@ fn defaults(state: &mut Value) {
     if !state.is_object() {
         *state = json!({});
     }
+    if !state["history"].is_array() {
+        state["history"] = json!([]);
+    }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("amp-downloader.exe"));
     let base = exe.parent().unwrap_or(std::path::Path::new("."));
     let home = std::env::var_os("USERPROFILE")
@@ -71,6 +74,18 @@ fn defaults(state: &mut Value) {
     ] {
         if state[key].as_str().is_none() {
             state[key] = json!(value);
+        }
+    }
+}
+fn remember_completed(state: &mut Value, path: &std::path::Path) {
+    let value = json!(path.to_string_lossy());
+    if let Some(history) = state["history"].as_array_mut() {
+        if !history.contains(&value) {
+            history.push(value.clone());
+            if history.len() > 200 {
+                history.remove(0);
+            }
+            state["completed_file"] = value;
         }
     }
 }
@@ -121,7 +136,18 @@ fn tree(state: &Value, status: &str, running: bool) -> Value {
         ];
         for (index, item) in items.iter().enumerate().skip(page * 50).take(50) {
             let available = item["available"].as_bool().unwrap_or(false);
-            rows.push(json!({"kind":"toggle","id":format!("playlist-{index}"),"text":format!("{}{}",item["title"].as_str().unwrap_or("Untitled"),if available{""}else{" (unavailable)"}),"value":item["selected"].as_bool().unwrap_or(false),"action":if available && !running {json!({"name":"select_track","args":{"index":index}})}else{Value::Null}}));
+            let title = item["title"].as_str().unwrap_or("Untitled");
+            let artist = item["artist"].as_str().unwrap_or("");
+            let text = format!(
+                "{title}{}{}",
+                if artist.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {artist}")
+                },
+                if available { "" } else { " (unavailable)" }
+            );
+            rows.push(json!({"kind":"toggle","id":format!("playlist-{index}"),"text":text,"value":item["selected"].as_bool().unwrap_or(false),"action":if available && !running {json!({"name":"select_track","args":{"index":index}})}else{Value::Null}}));
         }
         if let Some(children) = root["children"].as_array_mut() {
             if let Some(group) = children.iter_mut().find(|n| n["id"] == "playlist-rows") {
@@ -129,11 +155,150 @@ fn tree(state: &Value, status: &str, running: bool) -> Value {
             }
         }
     }
-    root
+    // Reuse the protocol controls, but give inputs, results and final actions
+    // separate places so a long playlist cannot push the handoff off screen.
+    let mut nodes = root["children"].as_array().cloned().unwrap_or_default();
+    let mut take = |ids: &[&str]| -> Vec<Value> {
+        ids.iter()
+            .filter_map(|id| {
+                nodes
+                    .iter()
+                    .position(|n| n["id"] == *id)
+                    .map(|p| nodes.remove(p))
+            })
+            .collect()
+    };
+    let view = match get(state, "view") {
+        "converter" => "converter",
+        "history" => "history",
+        "queue" => "queue",
+        _ => "downloader",
+    };
+    let mut download = vec![button(
+        "download-card",
+        if view == "downloader" {
+            "● Downloader"
+        } else {
+            "Downloader"
+        },
+        "view_downloader",
+        true,
+    )];
+    download.extend(take(&["url-label", "urls"]));
+    let mut convert = vec![button(
+        "converter-card",
+        if view == "converter" {
+            "● Converter"
+        } else {
+            "Converter"
+        },
+        "view_converter",
+        true,
+    )];
+    convert.extend(take(&["local-label", "local", "browse-local"]));
+    let mut results = vec![
+        json!({"kind":"heading","id":"results-title","text":match view { "converter"=>"Convert audio", "history"=>"Downloaded files", _=>"Playlist & link results" }}),
+        label("status", status),
+    ];
+    if view == "queue" {
+        results.push(label(
+            "batch-description",
+            if running {
+                "Current batch — completed files are kept in Downloaded files."
+            } else {
+                "No active job. Select songs in Downloader to start a batch."
+            },
+        ));
+        if running {
+            for (i, url) in state["queued_urls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                results.push(label(&format!("queued-{i}"), url.as_str().unwrap_or("")));
+            }
+            results.push(button(
+                "queue-cancel",
+                "Cancel remaining downloads",
+                "cancel",
+                true,
+            ));
+        }
+    } else if view == "history" {
+        if let Some(files) = state["history"].as_array() {
+            for (index, file) in files.iter().enumerate() {
+                let path = file.as_str().unwrap_or("");
+                let name = std::path::Path::new(path)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                results.push(json!({"kind":"button","id":format!("history-{index}"),"text":name,"action":{"name":"select_completed","args":{"index":index}}}));
+            }
+            if files.is_empty() {
+                results.push(label("empty-history","Finished downloads and conversions appear here. Select a file to send it to Library or Lab."));
+            }
+        }
+    } else {
+        results.extend(take(&[
+            "format-label",
+            "format",
+            "bitrate-label",
+            "bitrate",
+            "quality-note",
+            "folder-label",
+            "out",
+        ]));
+        if view == "downloader" {
+            results.extend(take(&["playlist-buttons", "playlist-rows", "buttons"]));
+        } else {
+            results.extend(take(&["convert-local"]));
+            results.push(button("converter-cancel", "Cancel", "cancel", running));
+            results.push(button("converter-result", "Check result", "status", true));
+        }
+    }
+    let footer = take(&["completed-label", "completed-file", "handoff-buttons"]);
+    let mut settings = take(&[
+        "provider-label",
+        "providers",
+        "check-providers",
+        "converter-label",
+        "converter",
+        "support",
+    ]);
+    settings.insert(
+        0,
+        json!({"kind":"heading","id":"provider-heading","text":"Provider settings"}),
+    );
+    let queued = state["queued_urls"].as_array().map_or(0, Vec::len);
+    let left = json!({"kind":"column","id":"feature-cards","children":[
+        {"kind":"card","id":"download-feature","children":download},
+        {"kind":"card","id":"convert-feature","children":convert},
+        {"kind":"card","id":"history-feature","children":[button("history-card","Downloaded files","view_history",true),button("queue-card","Queue / current job","view_queue",true),label("queue-summary",&if running {format!("Job active · {queued} links in this batch")}else{"No active job".into()}),button("queue-result","Check job result","status",true),button("history-folder","Open download folder","open_folder",true)]},
+        {"kind":"details","id":"provider-settings","text":"Provider settings","children":settings}
+    ]});
+    json!({"kind":"workspace","id":"downloader","children":[left,{"kind":"column","id":"results-pane","children":results},{"kind":"card","id":"result-actions","children":footer}]})
 }
 async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, message: &mut String) {
     let action = &request["action"];
     let mut name = action["name"].as_str().unwrap_or("");
+    if let Some(view) = name.strip_prefix("view_") {
+        if ["downloader", "converter", "history", "queue"].contains(&view) {
+            state["view"] = json!(view);
+        }
+        return;
+    }
+    if name == "select_completed" {
+        if let Some(path) = action["args"]["index"]
+            .as_u64()
+            .and_then(|i| state["history"].get(i as usize))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        {
+            state["completed_file"] = json!(path);
+        }
+        return;
+    }
     if let Some(key) = name.strip_prefix("set_") {
         if [
             "urls",
@@ -362,6 +527,7 @@ async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, messa
                 *message = "Paste an audio link first.".into();
                 return;
             }
+            state["queued_urls"] = json!(urls);
             let registry = match Registry::load(&PathBuf::from(get(state, "providers"))) {
                 Ok(r) if !r.all().is_empty() => r,
                 Ok(_) => {
@@ -510,6 +676,10 @@ pub async fn run() -> ExitCode {
         }
         let mut state = request["state"].clone();
         defaults(&mut state);
+        let previous = PathBuf::from(get(&state, "completed_file"));
+        if !previous.as_os_str().is_empty() {
+            remember_completed(&mut state, &previous);
+        }
         if let Some(j) = &job {
             if let Some(listing) = &j.listing {
                 if let Ok(mut slot) = listing.lock() {
@@ -523,9 +693,14 @@ pub async fn run() -> ExitCode {
 
         if let Some(j) = &job {
             if let Ok(files) = j.completed.lock() {
-                if let Some(path) = files.last() {
-                    state[if j.picker { "local" } else { "completed_file" }] =
-                        json!(path.to_string_lossy());
+                if j.picker {
+                    if let Some(path) = files.last() {
+                        state["local"] = json!(path.to_string_lossy());
+                    }
+                } else {
+                    for path in files.iter() {
+                        remember_completed(&mut state, path);
+                    }
                 }
             }
         }
@@ -574,9 +749,14 @@ pub async fn run() -> ExitCode {
         // Read completion paths after status: observing Finished must expose its file in the same reply.
         if let Some(j) = &job {
             if let Ok(files) = j.completed.lock() {
-                if let Some(path) = files.last() {
-                    state[if j.picker { "local" } else { "completed_file" }] =
-                        json!(path.to_string_lossy());
+                if j.picker {
+                    if let Some(path) = files.last() {
+                        state["local"] = json!(path.to_string_lossy());
+                    }
+                } else {
+                    for path in files.iter() {
+                        remember_completed(&mut state, path);
+                    }
                 }
             }
         }

@@ -53,6 +53,13 @@ with tempfile.TemporaryDirectory(dir=a.work) as tmp:
    assert (root/'output'/('sample_'+rate+'k.mp3')).stat().st_size>0
   request('set_bitrate','320')
   checks.append('all four bitrate choices produce separate nonempty output; MP3 decodes')
+  prior_urls=state['urls'];prior_playlist=state.get('playlist');reply,_=request('view_history')
+  assert reply['tree']['kind']=='workspace' and len(state['history'])==5
+  request('select_completed',extra={'index':0});chosen=state['completed_file'];request('status')
+  assert state['completed_file']==chosen,'job completion must not steal history selection'
+  reply,_=request('view_converter');assert any(n['id']=='convert-local' for n in nodes(reply['tree']))
+  assert state['urls']==prior_urls and state.get('playlist')==prior_playlist
+  request('view_downloader');checks.append('feature navigation preserves drafts; completed history keeps selection across job refresh')
 
   request('convert_local');until=time.monotonic()+10
   while True:

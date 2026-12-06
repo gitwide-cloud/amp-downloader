@@ -1,5 +1,5 @@
 {
- "id":"amp-downloader","name":"AMP Downloader","version":"0.1.0",
+ "id":"amp-downloader","name":"AMP Downloader","version":"0.1.1",
  "publisher":{"name":"AMP Verse contributors","key":null},
  "host_api":{"min":2,"max":2},"kind":"optional",
  "entry":{"title":"Downloader","icon":"tools","order":70},
