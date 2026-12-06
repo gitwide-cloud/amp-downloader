@@ -180,3 +180,62 @@ async fn limited(reader: impl AsyncRead + Unpin, limit: u64) -> Result<Vec<u8>> 
     }
     Ok(bytes)
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct PlaylistItem {
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub artist: String,
+    pub available: bool,
+}
+/// Optional provider operation. Listing never fetches audio.
+pub async fn list(provider: &Provider, url: &str) -> Result<Vec<PlaylistItem>> {
+    let value = call(provider, json!({"verb":"list","url":url})).await?;
+    let rows = value["items"]
+        .as_array()
+        .ok_or_else(|| fail(provider, "playlist response has no items"))?;
+    if rows.len() > 1000 {
+        return Err(fail(
+            provider,
+            "Playlist exceeds 1000 tracks; split it before importing",
+        ));
+    }
+    let mut items = Vec::new();
+    for row in rows {
+        let available = row["available"].as_bool().unwrap_or(true);
+        let url = row["url"].as_str().unwrap_or("").to_owned();
+        if available {
+            let parsed = url::Url::parse(&url)
+                .map_err(|_| fail(provider, "Playlist contains an invalid track URL"))?;
+            if !matches!(parsed.scheme(), "http" | "https") || url.len() > 2048 {
+                return Err(fail(provider, "Playlist contains an unsupported track URL"));
+            }
+        }
+        let title = row["title"]
+            .as_str()
+            .unwrap_or("Untitled track")
+            .chars()
+            .take(128)
+            .collect();
+        let artist = row["artist"]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .take(64)
+            .collect();
+        items.push(PlaylistItem {
+            title,
+            url,
+            artist,
+            available,
+        });
+    }
+    if serde_json::to_vec(&items)?.len() > 500_000 {
+        return Err(fail(
+            provider,
+            "Playlist details exceed the UI storage limit; split the list",
+        ));
+    }
+    Ok(items)
+}

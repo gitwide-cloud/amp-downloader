@@ -4,7 +4,7 @@ An AMP Verse desktop/Android downloader and local audio converter, with a comman
 
 ## Graphical add-on
 
-Choose a local WAV, M4A, MP4 or other supported audio file, select MP3/M4A and 128/192/256/320 kbps, then convert. Downloads use separately installed providers. A higher bitrate does not restore lost quality.
+Choose a local WAV, M4A, MP4 or other supported audio file, select MP3/M4A and 128/192/256/320 kbps, then convert. Downloads use separately installed providers. Providers with playlist support can populate a preview with track checkboxes; select the songs you want, then Download selected. Preview never starts downloads. A higher bitrate does not restore lost quality.
 
 After completion, **Send to Lab** opens the file for editing; **Send to Library** stores a reference to its existing location. Neither handoff moves or copies music. Keep the saved file accessible. Conversion uses temporary processing files and produces the chosen new output.
 

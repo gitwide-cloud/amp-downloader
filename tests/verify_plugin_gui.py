@@ -12,10 +12,11 @@ with tempfile.TemporaryDirectory(dir=a.work) as tmp:
  def nodes(tree):
   yield tree
   for child in tree.get('children',[]):yield from nodes(child)
- def request(action=None,value=None,allow_calls=False):
+ def request(action=None,value=None,allow_calls=False,extra=None):
   global state,seq
   seq+=1;r={'request_id':seq,'host_api':2,'deadline_ms':5000,'type':'action' if action else 'render','state':state,'context':{},'grants':grants,'viewport':{'w':1000,'h':700}}
   if action:r['action']={'name':action,'args':{'value':value} if value is not None else {}}
+  if extra:r['action']['args'].update(extra)
   proc.stdin.write(json.dumps(r)+'\n');proc.stdin.flush();t=time.monotonic();reply=json.loads(lines.get(timeout=5))
   assert reply['request_id']==seq and (allow_calls or not reply.get('calls'));state=reply['state'];allnodes=list(nodes(reply['tree']));assert len({n['id'] for n in allnodes})==len(allnodes)
   return reply,time.monotonic()-t
@@ -73,6 +74,29 @@ with tempfile.TemporaryDirectory(dir=a.work) as tmp:
    if 'failed' in status(reply) or status(reply).startswith('Download stopped'):break
    assert time.monotonic()<until;time.sleep(.1)
   assert 'no provider accepts' in status(reply),status(reply);checks.append('GUI displays the actual provider error')
+  playlist=providers/'playlist';playlist.mkdir();fetches=root/'fetches.txt'
+  playlist_body="import json,sys,shutil\nr=json.loads(sys.stdin.readline())\nv=r['verb']\nif v=='list':print(json.dumps({'ok':True,'items':[{'title':'First','url':'https://lists.invalid/first'},{'title':'Second','url':'https://lists.invalid/second'},{'title':'Unavailable','url':'','available':False}]}))\nelif v=='resolve':print(json.dumps({'ok':True,'id':r['url'].rsplit('/',1)[-1],'title':'Selected','container':'wav'}))\nelif v=='fetch':\n shutil.copyfile("+repr(str(audio))+",r['out'])\n with open("+repr(str(fetches))+",'a') as f:f.write(r['url']+'\\n')\n print(json.dumps({'ok':True}))\nelse:print(json.dumps({'ok':True}))\n"
+  (playlist/'main.py').write_text(playlist_body);(playlist/'provider.json').write_text(json.dumps({'name':'playlist','hosts':['lists.invalid'],'run':[sys.executable,'main.py'],'timeout_secs':10}))
+  request('set_urls','https://lists.invalid/playlist');request('inspect_playlist');until=time.monotonic()+15
+  while True:
+   reply,_=request('status')
+   if status(reply).startswith(('Playlist loaded','Cannot preview')):break
+   assert time.monotonic()<until;time.sleep(.1)
+  assert status(reply).startswith('Playlist loaded'),status(reply)
+  assert len(state['playlist'])==3 and not any(i['selected'] for i in state['playlist']) and not fetches.exists()
+  assert next(n for n in nodes(reply['tree']) if n['id']=='playlist-0')['kind']=='toggle'
+  checks.append('playlist preview populates unchecked rows without downloading audio')
+  request('select_all');assert [i['selected'] for i in state['playlist']]==[True,True,False]
+  request('select_none');assert not any(i['selected'] for i in state['playlist'])
+  request('select_track',True,extra={'index':1});assert [i['selected'] for i in state['playlist']]==[False,True,False]
+  request('download_selected');until=time.monotonic()+15
+  while True:
+   reply,_=request('status')
+   if status(reply).startswith(('Finished','Download stopped')):break
+   assert time.monotonic()<until;time.sleep(.1)
+  assert status(reply).startswith('Finished.'),status(reply)
+  assert fetches.read_text().splitlines()==['https://lists.invalid/second']
+  checks.append('Select all/Clear selection honor unavailable tracks; only checked songs are fetched')
   hang=providers/'slow';hang.mkdir();(hang/'provider.json').write_text(json.dumps({'name':'slow','hosts':['slow.invalid'],'run':[sys.executable,'main.py'],'timeout_secs':20}));(hang/'main.py').write_text('import time;time.sleep(30)')
   request('set_urls','https://slow.invalid/song');request('download');reply,elapsed=request('cancel');assert elapsed<2 and 'Canceled' in status(reply);checks.append('cancel responds promptly and restores controls')
   reply,_=request('status');assert next(n for n in nodes(reply['tree']) if n['id']=='download')['action'];checks.append('controls usable after cancel')

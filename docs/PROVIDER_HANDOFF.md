@@ -75,6 +75,16 @@ Success requires exit status zero, `ok:true`, and (for fetch) a nonempty regular
 
 Use `provider-examples/direct-audio/main.py` as a small working example. `amp-downloader new sample-source` creates an intentionally unimplemented scaffold. Replace its resolve/fetch operations rather than reporting fake success.
 
+## Optional desktop playlist listing
+
+The desktop GUI now has Preview playlist, paged checkboxes, Select all, Clear selection and Download selected. Preview does not fetch audio. All tracks start unchecked; unavailable rows remain visible and cannot be selected. Only checked individual URLs enter the batch downloader.
+
+An optional provider request is `{"verb":"list","url":"https://audio.example.invalid/playlist/123"}`. Reply with `{"ok":true,"items":[{"title":"First track","artist":"Artist","url":"https://audio.example.invalid/track/1","available":true}]}`. Use `available:false` and an empty URL for unavailable rows. Each available URL must identify one track.
+
+The current bound is 1000 entries and 500 KB of serialized details, within the existing 1 MiB response limit. Larger lists fail explicitly. The GUI displays 50 tracks per page and retains selections across pages. Unsupported providers should return a clear error for this optional verb. Android still needs a corresponding listing screen/provider implementation.
+
+Test that preview performs zero fetches, nothing is initially selected, unavailable entries stay unselected under Select all, and only checked URLs are fetched.
+
 ## Android provider contract
 
 Build a separately installed APK with a service advertising:

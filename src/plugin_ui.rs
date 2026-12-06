@@ -18,6 +18,7 @@ struct Job {
     status: Arc<Mutex<String>>,
     completed: Arc<Mutex<Vec<PathBuf>>>,
     picker: bool,
+    listing: Option<Arc<Mutex<Option<Vec<crate::provider::process::PlaylistItem>>>>>,
 }
 fn label(id: &str, text: &str) -> Value {
     json!({"kind":"label","id":id,"text":text.chars().take(3000).collect::<String>()})
@@ -74,10 +75,12 @@ fn defaults(state: &mut Value) {
     }
 }
 fn tree(state: &Value, status: &str, running: bool) -> Value {
-    json!({"kind":"column","id":"downloader","children":[
+    let mut root = json!({"kind":"column","id":"downloader","children":[
     {"kind":"heading","id":"heading","text":"AMP Downloader"},
     label("intro","Paste audio links and save them locally. No server needed."),
     label("url-label","Audio links — separate multiple links with spaces"),input("urls","set_urls",get(state,"urls")),
+    {"kind":"row","id":"playlist-buttons","children":[button("inspect-playlist","Preview playlist","inspect_playlist",!running),button("download-selected","Download selected","download_selected",!running)]},
+    {"kind":"column","id":"playlist-rows","children":[]},
     label("format-label","Save as"),{"kind":"select","id":"format","value":get(state,"format"),"options":["MP3","M4A","Original"],"action":{"name":"set_format","args":{}}},
     label("bitrate-label","Bitrate (kbps)"),{"kind":"select","id":"bitrate","value":get(state,"bitrate"),"options":["128","192","256","320"],"action":{"name":"set_bitrate","args":{}}},
     label("local-label","Or convert a local audio file — WAV, M4A, MP4 and other audio formats"),input("local","set_local",get(state,"local")),button("browse-local","Choose audio file…","browse_local",!running),button("convert-local","Convert local file","convert_local",!running),
@@ -90,11 +93,47 @@ fn tree(state: &Value, status: &str, running: bool) -> Value {
     {"kind":"separator","id":"settings-divider"},label("provider-label","Provider folder"),input("providers","set_providers",get(state,"providers")),
     button("check-providers","Check providers","check_providers",!running),label("converter-label","Audio converter"),input("converter","set_converter",get(state,"converter")),
     label("support","The included provider accepts direct audio-file links. Other sources need a compatible provider. Original files are never replaced.")
-    ]})
+    ]});
+    if let Some(items) = state["playlist"].as_array() {
+        let page = state["playlist_page"].as_u64().unwrap_or(0) as usize;
+        let selected = items
+            .iter()
+            .filter(|i| i["selected"].as_bool() == Some(true))
+            .count();
+        let mut rows = vec![
+            label(
+                "playlist-count",
+                &format!(
+                    "{} tracks · {selected} selected · page {}",
+                    items.len(),
+                    page + 1
+                ),
+            ),
+            button("select-all", "Select all", "select_all", !running),
+            button("select-none", "Clear selection", "select_none", !running),
+            button("previous-page", "Previous", "previous_page", page > 0),
+            button(
+                "next-page",
+                "Next",
+                "next_page",
+                (page + 1) * 50 < items.len(),
+            ),
+        ];
+        for (index, item) in items.iter().enumerate().skip(page * 50).take(50) {
+            let available = item["available"].as_bool().unwrap_or(false);
+            rows.push(json!({"kind":"toggle","id":format!("playlist-{index}"),"text":format!("{}{}",item["title"].as_str().unwrap_or("Untitled"),if available{""}else{" (unavailable)"}),"value":item["selected"].as_bool().unwrap_or(false),"action":if available && !running {json!({"name":"select_track","args":{"index":index}})}else{Value::Null}}));
+        }
+        if let Some(children) = root["children"].as_array_mut() {
+            if let Some(group) = children.iter_mut().find(|n| n["id"] == "playlist-rows") {
+                group["children"] = json!(rows);
+            }
+        }
+    }
+    root
 }
 async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, message: &mut String) {
     let action = &request["action"];
-    let name = action["name"].as_str().unwrap_or("");
+    let mut name = action["name"].as_str().unwrap_or("");
     if let Some(key) = name.strip_prefix("set_") {
         if [
             "urls",
@@ -116,7 +155,111 @@ async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, messa
         }
         return;
     }
+    if name == "download_selected" {
+        let urls: Vec<_> = state["playlist"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|i| i["selected"] == true && i["available"] == true)
+            .filter_map(|i| i["url"].as_str().map(str::to_owned))
+            .collect();
+        if urls.is_empty() {
+            *job = None;
+            *message = "Select at least one available track.".into();
+            return;
+        }
+        state["urls"] = json!(urls.join("\n"));
+        name = "download";
+    }
+    if matches!(name, "select_all" | "select_none" | "select_track") {
+        if job.as_ref().is_some_and(|j| !j.task.is_finished()) {
+            return;
+        }
+        if let Some(rows) = state["playlist"].as_array_mut() {
+            if name == "select_track" {
+                if let Some(index) = action["args"]["index"]
+                    .as_u64()
+                    .and_then(|v| usize::try_from(v).ok())
+                {
+                    if let Some(row) = rows.get_mut(index) {
+                        if row["available"] == true {
+                            row["selected"] =
+                                json!(action["args"]["value"].as_bool().unwrap_or(false));
+                        }
+                    }
+                }
+            } else {
+                for row in rows {
+                    row["selected"] = json!(name == "select_all" && row["available"] == true);
+                }
+            }
+        }
+        return;
+    }
+    if matches!(name, "previous_page" | "next_page") {
+        let page = state["playlist_page"].as_u64().unwrap_or(0);
+        let pages = state["playlist"]
+            .as_array()
+            .map_or(0, |r| r.len().saturating_sub(1) / 50) as u64;
+        state["playlist_page"] = json!(if name == "previous_page" {
+            page.saturating_sub(1)
+        } else {
+            (page + 1).min(pages)
+        });
+        return;
+    }
     match name {
+        "inspect_playlist" if job.as_ref().is_none_or(|j| j.task.is_finished()) => {
+            let url = get(state, "urls").trim().to_owned();
+            if url.split_whitespace().count() != 1 {
+                *message = "Paste one playlist link to preview.".into();
+                return;
+            }
+            let provider = match url::Url::parse(&url)
+                .map_err(|e| e.to_string())
+                .and_then(|u| {
+                    Registry::load(&PathBuf::from(get(state, "providers")))
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r.find(&u).cloned().map_err(|e| e.to_string()))
+                }) {
+                Ok(p) => p,
+                Err(e) => {
+                    *message = e;
+                    return;
+                }
+            };
+            state["playlist"] = json!([]);
+            state["playlist_page"] = json!(0);
+            let listing = Arc::new(Mutex::new(None));
+            let result = listing.clone();
+            let status = Arc::new(Mutex::new(
+                "Reading playlist — no audio is being downloaded…".into(),
+            ));
+            let update = status.clone();
+            let task = tokio::spawn(async move {
+                let message = match crate::provider::process::list(&provider, &url).await {
+                    Ok(items) => {
+                        let count = items.len();
+                        if let Ok(mut slot) = result.lock() {
+                            *slot = Some(items);
+                        }
+                        format!("Playlist loaded · {count} tracks. Check the songs you want, then Download selected.")
+                    }
+                    Err(e) => format!("Cannot preview playlist: {e}"),
+                };
+                if let Ok(mut slot) = update.lock() {
+                    *slot = message;
+                }
+            });
+            *job = Some(Job {
+                task,
+                status,
+                completed: Arc::new(Mutex::new(Vec::new())),
+                picker: false,
+                listing: Some(listing),
+            });
+        }
+        "inspect_playlist" => *message = "Finish or cancel the current job first.".into(),
         "browse_local" if job.as_ref().is_none_or(|j| j.task.is_finished()) => {
             let completed = Arc::new(Mutex::new(Vec::new()));
             let chosen = completed.clone();
@@ -158,6 +301,7 @@ async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, messa
                 status,
                 completed,
                 picker: true,
+                listing: None,
             });
         }
         "convert_local" if job.as_ref().is_none_or(|j| j.task.is_finished()) => {
@@ -205,6 +349,7 @@ async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, messa
                 status,
                 completed,
                 picker: false,
+                listing: None,
             });
         }
         "convert_local" => *message = "Finish or cancel the current job first.".into(),
@@ -268,6 +413,7 @@ async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, messa
                 status,
                 completed,
                 picker: false,
+                listing: None,
             });
             *message = "Downloading and converting…".into();
         }
@@ -313,6 +459,7 @@ async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, messa
                 status,
                 completed,
                 picker: false,
+                listing: None,
             });
         }
         "check_providers" => *message = "Finish or cancel the current job first.".into(),
@@ -364,6 +511,17 @@ pub async fn run() -> ExitCode {
         let mut state = request["state"].clone();
         defaults(&mut state);
         if let Some(j) = &job {
+            if let Some(listing) = &j.listing {
+                if let Ok(mut slot) = listing.lock() {
+                    if let Some(items) = slot.take() {
+                        state["playlist"]=json!(items.into_iter().map(|i|json!({"title":i.title,"url":i.url,"artist":i.artist,"available":i.available,"selected":false})).collect::<Vec<_>>());
+                        state["playlist_page"] = json!(0);
+                    }
+                }
+            }
+        }
+
+        if let Some(j) = &job {
             if let Ok(files) = j.completed.lock() {
                 if let Some(path) = files.last() {
                     state[if j.picker { "local" } else { "completed_file" }] =
@@ -403,6 +561,16 @@ pub async fn run() -> ExitCode {
             .as_ref()
             .and_then(|j| j.status.lock().ok().map(|s| s.clone()))
             .unwrap_or_else(|| message.clone());
+        if let Some(j) = &job {
+            if let Some(listing) = &j.listing {
+                if let Ok(mut slot) = listing.lock() {
+                    if let Some(items) = slot.take() {
+                        state["playlist"]=json!(items.into_iter().map(|i|json!({"title":i.title,"url":i.url,"artist":i.artist,"available":i.available,"selected":false})).collect::<Vec<_>>());
+                        state["playlist_page"] = json!(0);
+                    }
+                }
+            }
+        }
         // Read completion paths after status: observing Finished must expose its file in the same reply.
         if let Some(j) = &job {
             if let Ok(files) = j.completed.lock() {
