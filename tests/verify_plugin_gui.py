@@ -134,8 +134,12 @@ else:print(json.dumps({{'ok':True}}))
   assert 'Inspection unavailable' in next(n for n in nodes(reply['tree']) if n['id']=='status')['text']
   assert verbs.read_text().splitlines().count('list')==0
   checks.append('unsupported inspection reports failure without silently changing provider verbs')
-  snapshot=root/'library-names.json';document={'schema':1,'revision':'one','available':True,'tracks':[{'artist':'Unrelated','title':f'Other {i}','filename':f'{i}.mp3'} for i in range(600)]+corpus['library']};snapshot.write_text(json.dumps(document),encoding='utf-8')
+  snapshot=root/'library-names.json';document={'schema':1,'revision':'one','available':True,'tracks':[{'artist':'Unrelated','title':f'Other {i}','filename':f'{i}.mp3'} for i in range(600)]+corpus['library']+[{'artist':'Fixture artist','title':'song','filename':'existing-song.mp3'}]};snapshot.write_text(json.dumps(document),encoding='utf-8')
   client.context={'library_names':{'schema':1,'revision':'one','path':str(snapshot)}};client.grants.append('library.read');prior=fetches.read_text()
+  reply=inspect('song');assert client.state['playlist'][0]['ownership']=='have' and not client.state['playlist'][0]['selected']
+  assert any(n['id']=='playlist-0' and n['kind']=='ownership_toggle' for n in nodes(reply['tree']))
+  client.request('select_track',True,index=0);reply,_=client.request();assert client.state['playlist'][0]['selected'] and next(n for n in nodes(reply['tree']) if n['id']=='download')['action'] is not None
+  checks.append('an owned single-song link keeps a visible manual download override')
   reply=inspect('owned');expected=[c['status'] for c in corpus['cases']]
   assert [r['ownership'] for r in client.state['playlist']]==expected
   assert [r['selected'] for r in client.state['playlist']]==[v=='missing' for v in expected]

@@ -12,11 +12,12 @@ Preview emits no Library write calls; the existing Send to Library is separate.
 
 The checkbox reset was an action-envelope bug: the host supplies the row index
 at args.args.index, while the add-on read args.index. The regression fixture now
-uses the actual host message shape. Manual checked and unchecked choices survive
+uses the actual host message shape. Owned single-song links also expose their
+checkbox, so matching an existing recording never hides the download override. Manual checked and unchecked choices survive
 redraws, filters and Library revision changes. Automatic defaults follow owned
 status only for rows the user has not changed.
 
-Qualification: 19 executable desktop workflows; 26 CLI regressions; seven Rust
+Qualification: 20 executable desktop workflows; 26 CLI regressions; seven Rust
 unit tests; shared Rust/Java name fixtures (18 cases); ten host UI/protocol/grant
 tests; strict Clippy for host/add-on; clean package checks (4); Android APK build
 and lint; host Android Java compile and permission-resource compile. Cached

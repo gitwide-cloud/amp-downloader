@@ -209,6 +209,57 @@ fn file_actions(prefix: &str, job: Option<u64>, has_file: bool) -> Value {
         icon(&format!("{prefix}-lab"),"Send to Lab","lab","send_lab",args,true,has_file)
     ]})
 }
+fn preview_row(index: usize, item: &Value, library: &crate::ownership::LibraryCheck) -> Vec<Value> {
+    let mut body = Vec::new();
+    let owned = item["ownership"].as_str();
+    let badge = match owned {
+        Some("have") => "Have it · ",
+        Some("maybe") => "Might have · ",
+        Some("missing") => "Don't have · ",
+        _ => "",
+    };
+    body.push(json!({"kind":if owned.is_some(){"ownership_toggle"}else{"toggle"},"id":format!("playlist-{index}"),"text":format!("{badge}{} · {}{}",item["title"].as_str().unwrap_or("Untitled"),item["artist"].as_str().unwrap_or(""),if item["available"]==false{" (unavailable)"}else{""}),"value":if owned.is_some(){json!({"status":owned,"selected":item["selected"]==true})}else{json!(item["selected"]==true)},"action":if item["available"]==true{json!({"name":"select_track","args":{"index":index}})}else{Value::Null}}));
+    if matches!(owned, Some("have" | "maybe")) {
+        let mut expand = button(
+            &format!("match-{index}"),
+            if item["match_expanded"] == true {
+                "Hide Library match"
+            } else {
+                "Show Library match"
+            },
+            "expand_match",
+            true,
+        );
+        expand["action"]["args"] = json!({"index":index});
+        body.push(expand);
+        if item["match_expanded"] == true {
+            if let Some(indexer) = &library.index {
+                for (n, matched) in indexer
+                    .find(&crate::ownership::name(item))
+                    .matches
+                    .iter()
+                    .enumerate()
+                {
+                    body.push(label(
+                        &format!("matched-{index}-{n}"),
+                        &format!(
+                            "{} - {}{} · {}",
+                            matched.artist,
+                            matched.title,
+                            if matched.version.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({})", matched.version)
+                            },
+                            matched.filename
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    body
+}
 fn tree(
     state: &Value,
     status: &str,
@@ -427,54 +478,13 @@ fn tree(
                         .collect::<Vec<_>>();
                     let page = page.min(visible.len().saturating_sub(1) / 50);
                     for (index, item) in visible.into_iter().skip(page * 50).take(50) {
-                        let owned = item["ownership"].as_str();
-                        let badge = match owned {
-                            Some("have") => "Have it · ",
-                            Some("maybe") => "Might have · ",
-                            Some("missing") => "Don't have · ",
-                            _ => "",
-                        };
-                        body.push(json!({"kind":if owned.is_some(){"ownership_toggle"}else{"toggle"},"id":format!("playlist-{index}"),"text":format!("{badge}{} · {}{}",item["title"].as_str().unwrap_or("Untitled"),item["artist"].as_str().unwrap_or(""),if item["available"]==false{" (unavailable)"}else{""}),"value":if owned.is_some(){json!({"status":owned,"selected":item["selected"]==true})}else{json!(item["selected"]==true)},"action":if item["available"]==true{json!({"name":"select_track","args":{"index":index}})}else{Value::Null}}));
-                        if matches!(owned, Some("have" | "maybe")) {
-                            let mut expand = button(
-                                &format!("match-{index}"),
-                                if item["match_expanded"] == true {
-                                    "Hide Library match"
-                                } else {
-                                    "Show Library match"
-                                },
-                                "expand_match",
-                                true,
-                            );
-                            expand["action"]["args"] = json!({"index":index});
-                            body.push(expand);
-                            if item["match_expanded"] == true {
-                                if let Some(indexer) = &library.index {
-                                    for (n, matched) in indexer
-                                        .find(&crate::ownership::name(item))
-                                        .matches
-                                        .iter()
-                                        .enumerate()
-                                    {
-                                        body.push(label(
-                                            &format!("matched-{index}-{n}"),
-                                            &format!(
-                                                "{} - {}{} · {}",
-                                                matched.artist,
-                                                matched.title,
-                                                if matched.version.is_empty() {
-                                                    String::new()
-                                                } else {
-                                                    format!(" ({})", matched.version)
-                                                },
-                                                matched.filename
-                                            ),
-                                        ));
-                                    }
-                                }
-                            }
-                        }
+                        body.extend(preview_row(index, item, library));
                     }
+                } else if let Some(item) = items.first() {
+                    if library.index.is_none() {
+                        body.push(label("ownership-unavailable", "Library check unavailable"));
+                    }
+                    body.extend(preview_row(0, item, library));
                 }
                 results.push(card("inspected-source", body));
             }
