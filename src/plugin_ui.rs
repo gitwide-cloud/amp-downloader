@@ -195,7 +195,7 @@ fn progress(record: Option<&Value>, id: &str) -> Value {
             )
         })
         .unwrap_or_else(|| "Ready".into());
-    json!({"kind":"progress","id":id,"text":text,"value":value})
+    json!({"kind":"column","id":format!("{id}-status"),"children":[label(&format!("{id}-label"),&text),{"kind":"progress","id":id,"value":value}]})
 }
 fn file_actions(prefix: &str, job: Option<u64>, has_file: bool) -> Value {
     let args = job.map(|id| json!({"job":id})).unwrap_or(json!({}));
@@ -367,6 +367,12 @@ fn tree(state: &Value, status: &str, running: bool) -> Value {
                     ),
                 ];
                 body.extend(options(state, "download"));
+                body.push(button(
+                    "download",
+                    "Start download",
+                    "start_download",
+                    chosen > 0 && !running,
+                ));
                 if info["kind"] == "playlist" {
                     let page = state["playlist_page"].as_u64().unwrap_or(0) as usize;
                     body.push(label(
@@ -378,12 +384,6 @@ fn tree(state: &Value, status: &str, running: bool) -> Value {
                         body.push(json!({"kind":"toggle","id":format!("playlist-{index}"),"text":format!("{} · {}{}",item["title"].as_str().unwrap_or("Untitled"),item["artist"].as_str().unwrap_or(""),if item["available"]==false{" (unavailable)"}else{""}),"value":item["selected"]==true,"action":if item["available"]==true{json!({"name":"select_track","args":{"index":index}})}else{Value::Null}}));
                     }
                 }
-                body.push(button(
-                    "download",
-                    "Start download",
-                    "start_download",
-                    chosen > 0 && !running,
-                ));
                 results.push(card("inspected-source", body));
             }
         }
@@ -438,7 +438,7 @@ fn tree(state: &Value, status: &str, running: bool) -> Value {
                 actions,
             ],
         );
-        node["value"] = json!(130);
+        node["value"] = json!(165);
         node
     };
     json!({"kind":"workspace","id":"downloader","children":[left,{"kind":"column","id":"results-pane","children":results},footer]})

@@ -46,3 +46,14 @@ Pixel 7 connected: cloud.gitwide.ampverse is RC33/versionCode77; no LAB_ADDON ac
 Desktop optional playlist listing is implemented: paged unchecked track rows, Select all/Clear selection, unavailable-row protection and selected-only fetching. Its two new executable GUI checks pass. Generic protocol details are in PROVIDER_HANDOFF.md. Android does not yet implement this listing screen.
 
 Real 50-track owner-authorized dataset: all downloads and audio decode checks passed; order-preserving normal playlist and no-copy source reference checks passed. Source metadata stays unreviewed and source MP3 tags unchanged. Actual desktop checkbox and Lab waveform handoff verified. Library navigation in isolated add-ons-only view remains unqualified. No publication or household update.
+
+
+Final desktop visual check: matching native host built, strict all-target host
+Clippy and8renderer/protocol tests passed. In the isolated native app the real
+playlist inspection returned149rows with artwork/title/source quality; explicit
+selection is required before Start download. Start sits above the track list.
+The fixed footer has readable status, progress, Explorer, Library and Lab
+buttons. Queue opens its own right pane. Restart retained the inspected source.
+Private provider inspection import bug was fixed outside Git; no private code
+or music is included in the package. Local0.1.3 remains a test candidate; public
+catalog/release remains0.1.2. Android layout has not been updated in this pass.
