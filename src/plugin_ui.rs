@@ -878,7 +878,7 @@ async fn action(
             }
             #[cfg(windows)]
             {
-                if let Err(e) = std::process::Command::new("explorer.exe").arg(path).spawn() {
+                if let Err(e) = std::process::Command::new("explorer.exe").arg(path.to_string_lossy().replace('/', "\\")).spawn() {
                     *message = format!("Cannot open folder: {e}");
                 }
             }
