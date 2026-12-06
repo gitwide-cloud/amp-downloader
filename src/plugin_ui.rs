@@ -282,6 +282,7 @@ fn tree(state: &Value, status: &str, running: bool) -> Value {
 async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, message: &mut String) {
     let action = &request["action"];
     let mut name = action["name"].as_str().unwrap_or("");
+    let mut selected_urls = None;
     if let Some(view) = name.strip_prefix("view_") {
         if ["downloader", "converter", "history", "queue"].contains(&view) {
             state["view"] = json!(view);
@@ -333,7 +334,7 @@ async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, messa
             *message = "Select at least one available track.".into();
             return;
         }
-        state["urls"] = json!(urls.join("\n"));
+        selected_urls = Some(urls);
         name = "download";
     }
     if matches!(name, "select_all" | "select_none" | "select_track") {
@@ -519,10 +520,12 @@ async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, messa
         }
         "convert_local" => *message = "Finish or cancel the current job first.".into(),
         "download" if job.as_ref().is_none_or(|j| j.task.is_finished()) => {
-            let urls: Vec<String> = get(state, "urls")
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect();
+            let urls: Vec<String> = selected_urls.unwrap_or_else(|| {
+                get(state, "urls")
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect()
+            });
             if urls.is_empty() {
                 *message = "Paste an audio link first.".into();
                 return;

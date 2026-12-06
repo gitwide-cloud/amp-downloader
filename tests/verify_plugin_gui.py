@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory(dir=a.work) as tmp:
   request('select_all');assert [i['selected'] for i in state['playlist']]==[True,True,False]
   request('select_none');assert not any(i['selected'] for i in state['playlist'])
   request('select_track',True,extra={'index':1});assert [i['selected'] for i in state['playlist']]==[False,True,False]
-  request('download_selected');until=time.monotonic()+15
+  playlist_link=state['urls'];request('download_selected');assert state['urls']==playlist_link;until=time.monotonic()+15
   while True:
    reply,_=request('status')
    if status(reply).startswith(('Finished','Download stopped')):break
