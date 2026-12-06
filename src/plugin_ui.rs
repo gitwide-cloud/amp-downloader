@@ -1,0 +1,429 @@
+//! AMP Verse API-2 user interface. The host owns all widgets and styling.
+use crate::{
+    engine::{self, Format, Options},
+    provider::Registry,
+};
+use serde_json::{json, Value};
+use std::{
+    io::{self, BufRead, Read, Write},
+    path::PathBuf,
+    process::ExitCode,
+    sync::{Arc, Mutex},
+};
+use tokio::task::JoinHandle;
+
+const MAX_MESSAGE: u64 = 1024 * 1024;
+struct Job {
+    task: JoinHandle<()>,
+    status: Arc<Mutex<String>>,
+    completed: Arc<Mutex<Vec<PathBuf>>>,
+    picker: bool,
+}
+fn label(id: &str, text: &str) -> Value {
+    json!({"kind":"label","id":id,"text":text.chars().take(3000).collect::<String>()})
+}
+fn button(id: &str, text: &str, action: &str, enabled: bool) -> Value {
+    json!({"kind":"button","id":id,"text":text,"action":if enabled{json!({"name":action,"args":{}})}else{Value::Null}})
+}
+fn input(id: &str, action: &str, value: &str) -> Value {
+    json!({"kind":"text_input","id":id,"value":value,"action":{"name":action,"args":{}}})
+}
+fn get<'a>(state: &'a Value, key: &str) -> &'a str {
+    state[key].as_str().unwrap_or("")
+}
+fn defaults(state: &mut Value) {
+    if !state.is_object() {
+        *state = json!({});
+    }
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("amp-downloader.exe"));
+    let base = exe.parent().unwrap_or(std::path::Path::new("."));
+    let home = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| base.into());
+    let installed = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|p| p.join("Programs/AMP Verse/ffmpeg.exe"));
+    for (key, value) in [
+        ("urls", String::new()),
+        ("local", String::new()),
+        ("completed_file", String::new()),
+        ("bitrate", "192".into()),
+        (
+            "out",
+            home.join("Music/AMP Downloads")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        ("format", "MP3".into()),
+        (
+            "providers",
+            base.join("providers").to_string_lossy().into_owned(),
+        ),
+        (
+            "converter",
+            installed
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| PathBuf::from("ffmpeg"))
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    ] {
+        if state[key].as_str().is_none() {
+            state[key] = json!(value);
+        }
+    }
+}
+fn tree(state: &Value, status: &str, running: bool) -> Value {
+    json!({"kind":"column","id":"downloader","children":[
+    {"kind":"heading","id":"heading","text":"AMP Downloader"},
+    label("intro","Paste audio links and save them locally. No server needed."),
+    label("url-label","Audio links — separate multiple links with spaces"),input("urls","set_urls",get(state,"urls")),
+    label("format-label","Save as"),{"kind":"select","id":"format","value":get(state,"format"),"options":["MP3","M4A","Original"],"action":{"name":"set_format","args":{}}},
+    label("bitrate-label","Bitrate (kbps)"),{"kind":"select","id":"bitrate","value":get(state,"bitrate"),"options":["128","192","256","320"],"action":{"name":"set_bitrate","args":{}}},
+    label("local-label","Or convert a local audio file — WAV, M4A, MP4 and other audio formats"),input("local","set_local",get(state,"local")),button("browse-local","Choose audio file…","browse_local",!running),button("convert-local","Convert local file","convert_local",!running),
+    label("quality-note","Higher bitrate does not improve the original recording quality."),
+    label("folder-label","Save in folder"),input("out","set_out",get(state,"out")),
+    {"kind":"row","id":"buttons","children":[button("download","Download","download",!running),button("cancel","Cancel","cancel",running),button("status-button","Check result","status",true),button("open-folder","Open download folder","open_folder",true)]},
+    label("completed-label","Completed file (existing location)"),input("completed-file","set_completed_file",get(state,"completed_file")),
+    {"kind":"row","id":"handoff-buttons","children":[button("send-lab","Send to Lab","send_lab",!running && !get(state,"completed_file").is_empty()),button("send-library","Send to Library","send_library",!running && !get(state,"completed_file").is_empty())]},
+    label("status",status),label("refresh-note","This host updates plug-in status after an action. Check result shows the latest outcome; no timer polling is used."),
+    {"kind":"separator","id":"settings-divider"},label("provider-label","Provider folder"),input("providers","set_providers",get(state,"providers")),
+    button("check-providers","Check providers","check_providers",!running),label("converter-label","Audio converter"),input("converter","set_converter",get(state,"converter")),
+    label("support","The included provider accepts direct audio-file links. Other sources need a compatible provider. Original files are never replaced.")
+    ]})
+}
+async fn action(request: &Value, state: &mut Value, job: &mut Option<Job>, message: &mut String) {
+    let action = &request["action"];
+    let name = action["name"].as_str().unwrap_or("");
+    if let Some(key) = name.strip_prefix("set_") {
+        if [
+            "urls",
+            "out",
+            "format",
+            "providers",
+            "converter",
+            "local",
+            "bitrate",
+            "completed_file",
+        ]
+        .contains(&key)
+        {
+            if let Some(value) = action["args"]["value"].as_str() {
+                if value.len() <= 16384 {
+                    state[key] = json!(value);
+                }
+            }
+        }
+        return;
+    }
+    match name {
+        "browse_local" if job.as_ref().is_none_or(|j| j.task.is_finished()) => {
+            let completed = Arc::new(Mutex::new(Vec::new()));
+            let chosen = completed.clone();
+            let status = Arc::new(Mutex::new(
+                "Choose an audio file in the file picker…".into(),
+            ));
+            let update = status.clone();
+            let task = tokio::spawn(async move {
+                #[cfg(windows)]
+                let result = {
+                    let mut command = tokio::process::Command::new("powershell.exe");
+                    command.args(["-NoProfile","-STA","-Command","Add-Type -AssemblyName System.Windows.Forms; $picker = New-Object System.Windows.Forms.OpenFileDialog; $picker.Filter = 'Audio and video|*.mp3;*.m4a;*.mp4;*.wav;*.flac;*.ogg;*.opus;*.aac;*.webm|All files|*.*'; if ($picker.ShowDialog() -eq 'OK') { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding; [Console]::Write($picker.FileName) }"])
+                        .creation_flags(0x08000000).kill_on_drop(true);
+                    command
+                        .output()
+                        .await
+                        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+                };
+                #[cfg(not(windows))]
+                let result: Result<String, std::io::Error> = Err(std::io::Error::other(
+                    "Enter the source file path directly on this platform",
+                ));
+                let message = match result {
+                    Ok(path) if !path.is_empty() => {
+                        if let Ok(mut files) = chosen.lock() {
+                            files.push(path.into());
+                        }
+                        "Audio selected. Choose a bitrate and Convert local file.".into()
+                    }
+                    Ok(_) => "File selection canceled.".into(),
+                    Err(e) => format!("Cannot select file: {e}"),
+                };
+                if let Ok(mut value) = update.lock() {
+                    *value = message;
+                }
+            });
+            *job = Some(Job {
+                task,
+                status,
+                completed,
+                picker: true,
+            });
+        }
+        "convert_local" if job.as_ref().is_none_or(|j| j.task.is_finished()) => {
+            if !["128", "192", "256", "320"].contains(&get(state, "bitrate")) {
+                *message = "Choose a supported bitrate.".into();
+                return;
+            }
+            let source = PathBuf::from(get(state, "local"));
+            let completed = Arc::new(Mutex::new(Vec::new()));
+            let saved = completed.clone();
+            let opts = Options {
+                completed: None,
+                errors: None,
+                quiet: true,
+                converter: get(state, "converter").into(),
+                out: get(state, "out").into(),
+                format: if get(state, "format") == "M4A" {
+                    Format::M4a
+                } else {
+                    Format::Mp3
+                },
+                bitrate: format!("{}k", get(state, "bitrate")),
+                json: false,
+                force: false,
+                dry_run: false,
+            };
+            let status = Arc::new(Mutex::new("Converting local audio…".into()));
+            let update = status.clone();
+            let task = tokio::spawn(async move {
+                let result = match engine::convert_local(&source, &opts).await {
+                    Ok(path) => {
+                        if let Ok(mut files) = saved.lock() {
+                            files.push(path.clone());
+                        }
+                        format!("Finished. {}", path.display())
+                    }
+                    Err(e) => format!("Conversion failed: {e}"),
+                };
+                if let Ok(mut value) = update.lock() {
+                    *value = result;
+                }
+            });
+            *job = Some(Job {
+                task,
+                status,
+                completed,
+                picker: false,
+            });
+        }
+        "convert_local" => *message = "Finish or cancel the current job first.".into(),
+        "download" if job.as_ref().is_none_or(|j| j.task.is_finished()) => {
+            let urls: Vec<String> = get(state, "urls")
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect();
+            if urls.is_empty() {
+                *message = "Paste an audio link first.".into();
+                return;
+            }
+            let registry = match Registry::load(&PathBuf::from(get(state, "providers"))) {
+                Ok(r) if !r.all().is_empty() => r,
+                Ok(_) => {
+                    *message = "No providers installed in the selected folder.".into();
+                    return;
+                }
+                Err(e) => {
+                    *message = e.to_string();
+                    return;
+                }
+            };
+            let errors = Arc::new(Mutex::new(Vec::new()));
+            let detail = errors.clone();
+            let completed = Arc::new(Mutex::new(Vec::new()));
+            let opts = Options {
+                completed: Some(completed.clone()),
+                errors: Some(errors),
+                out: get(state, "out").into(),
+                format: match get(state, "format") {
+                    "M4A" => Format::M4a,
+                    "Original" => Format::Keep,
+                    _ => Format::Mp3,
+                },
+                bitrate: format!("{}k", get(state, "bitrate")),
+                json: true,
+                force: false,
+                dry_run: false,
+                quiet: true,
+                converter: get(state, "converter").into(),
+            };
+            let status = Arc::new(Mutex::new("Downloading and converting…".into()));
+            let update = status.clone();
+            let task = tokio::spawn(async move {
+                let result = match engine::run(&urls, &opts, &registry).await {
+                    Ok(0) => format!("Finished. Files are in {}", opts.out.display()),
+                    Ok(n) => format!(
+                        "{n} item(s) failed: {}. Completed files are in {}",
+                        detail.lock().map(|e| e.join("; ")).unwrap_or_default(),
+                        opts.out.display()
+                    ),
+                    Err(e) => format!("Download stopped: {e}"),
+                };
+                if let Ok(mut value) = update.lock() {
+                    *value = result;
+                }
+            });
+            *job = Some(Job {
+                task,
+                status,
+                completed,
+                picker: false,
+            });
+            *message = "Downloading and converting…".into();
+        }
+        "download" => *message = "A download is already running.".into(),
+        "cancel" => {
+            if let Some(j) = job.take() {
+                j.task.abort();
+            }
+            *message = "Canceled. Completed files were kept.".into();
+        }
+        "status" => {}
+        "check_providers" if job.as_ref().is_none_or(|j| j.task.is_finished()) => {
+            let registry = match Registry::load(&PathBuf::from(get(state, "providers"))) {
+                Ok(r) => r,
+                Err(e) => {
+                    *message = e.to_string();
+                    return;
+                }
+            };
+            let completed = Arc::new(Mutex::new(Vec::new()));
+            // Handshake checks run in the same background job; never hold a host request open.
+            let status = Arc::new(Mutex::new("Checking providers…".into()));
+            let update = status.clone();
+            let task = tokio::spawn(async move {
+                let mut lines = Vec::new();
+                for p in registry.all() {
+                    let result = match crate::provider::process::ping(p).await {
+                        Ok(()) => "Ready".into(),
+                        Err(e) => e.to_string(),
+                    };
+                    lines.push(format!("{}: {result}", p.name()));
+                }
+                if let Ok(mut value) = update.lock() {
+                    *value = if lines.is_empty() {
+                        "No providers installed.".into()
+                    } else {
+                        lines.join("\n")
+                    };
+                }
+            });
+            *job = Some(Job {
+                task,
+                status,
+                completed,
+                picker: false,
+            });
+        }
+        "check_providers" => *message = "Finish or cancel the current job first.".into(),
+        "open_folder" => {
+            let path = PathBuf::from(get(state, "out"));
+            if !path.is_dir() {
+                *message = "The download folder does not exist yet.".into();
+                return;
+            }
+            #[cfg(windows)]
+            {
+                if let Err(e) = std::process::Command::new("explorer.exe").arg(path).spawn() {
+                    *message = format!("Cannot open folder: {e}");
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                *message = format!("Download folder: {}", path.display());
+            }
+        }
+        _ => {}
+    }
+}
+pub async fn run() -> ExitCode {
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let mut job: Option<Job> = None;
+    let mut message = "Ready. Paste a link to begin.".to_string();
+    loop {
+        let mut bytes = Vec::new();
+        match (&mut input)
+            .take(MAX_MESSAGE + 1)
+            .read_until(b'\n', &mut bytes)
+        {
+            Ok(0) => break,
+            Ok(_) if bytes.len() as u64 <= MAX_MESSAGE => {}
+            _ => return ExitCode::FAILURE,
+        }
+        let request: Value = match serde_json::from_slice(&bytes) {
+            Ok(v) => v,
+            Err(_) => return ExitCode::FAILURE,
+        };
+        let Some(id) = request["request_id"].as_u64() else {
+            return ExitCode::FAILURE;
+        };
+        if request["host_api"] != 2 {
+            return ExitCode::FAILURE;
+        }
+        let mut state = request["state"].clone();
+        defaults(&mut state);
+        if let Some(j) = &job {
+            if let Ok(files) = j.completed.lock() {
+                if let Some(path) = files.last() {
+                    state[if j.picker { "local" } else { "completed_file" }] =
+                        json!(path.to_string_lossy());
+                }
+            }
+        }
+        let mut calls = Vec::new();
+        if request["type"] == "render" {
+            state["handoff_grants"] = request["grants"].clone();
+        }
+        if request["type"] == "action" {
+            let name = request["action"]["name"].as_str().unwrap_or("");
+            if matches!(name, "send_lab" | "send_library") {
+                let capability = if name == "send_lab" {
+                    "lab.open"
+                } else {
+                    "library.add_reference"
+                };
+                let granted = state["handoff_grants"]
+                    .as_array()
+                    .is_some_and(|g| g.iter().any(|v| v.as_str() == Some(capability)));
+                let path = PathBuf::from(get(&state, "completed_file"));
+                if !granted {
+                    message = "This action needs the compatible AMP Verse host update and its permission grant.".into();
+                    job = None;
+                } else if path.is_file() {
+                    calls.push(json!({"method":if name=="send_lab"{"lab_open"}else{"library_add_reference"},"path":path}));
+                } else {
+                    message = "The completed file is no longer available at this location.".into();
+                    job = None;
+                }
+            }
+            action(&request, &mut state, &mut job, &mut message).await;
+        }
+        let status = job
+            .as_ref()
+            .and_then(|j| j.status.lock().ok().map(|s| s.clone()))
+            .unwrap_or_else(|| message.clone());
+        // Read completion paths after status: observing Finished must expose its file in the same reply.
+        if let Some(j) = &job {
+            if let Ok(files) = j.completed.lock() {
+                if let Some(path) = files.last() {
+                    state[if j.picker { "local" } else { "completed_file" }] =
+                        json!(path.to_string_lossy());
+                }
+            }
+        }
+        let running = job.as_ref().is_some_and(|j| !j.task.is_finished());
+        let reply = json!({"request_id":id,"tree":tree(&state,&status,running),"state":state,"calls":calls});
+        if writeln!(output, "{reply}")
+            .and_then(|_| output.flush())
+            .is_err()
+        {
+            break;
+        }
+    }
+    if let Some(j) = job {
+        j.task.abort();
+        let _ = j.task.await;
+    }
+    ExitCode::SUCCESS
+}

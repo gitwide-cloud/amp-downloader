@@ -11,6 +11,10 @@ pub enum Format {
     M4a,
 }
 pub struct Options {
+    pub completed: Option<std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>>,
+    pub errors: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
+    pub quiet: bool,
+    pub converter: PathBuf,
     pub out: PathBuf,
     pub format: Format,
     pub bitrate: String,
@@ -104,11 +108,20 @@ async fn one(raw: &str, opts: &Options, registry: &Registry, out: &Path) -> Resu
     };
     let target = out.join(format!("{base}.{extension}"));
     if target.exists() && !opts.force {
-        println!("exists, skipped: {}", target.display());
+        if let Some(files) = &opts.completed {
+            if let Ok(mut files) = files.lock() {
+                files.push(target.clone());
+            }
+        }
+        if !opts.quiet {
+            println!("exists, skipped: {}", target.display());
+        }
         return Ok(());
     }
     if opts.dry_run {
-        println!("{} [{}]", resolved.title, provider.name());
+        if !opts.quiet {
+            println!("{} [{}]", resolved.title, provider.name());
+        }
         return Ok(());
     }
     let workspace = workspace(out)?;
@@ -120,11 +133,12 @@ async fn one(raw: &str, opts: &Options, registry: &Registry, out: &Path) -> Resu
             Format::Keep=>raw_path,
             Format::Mp3|Format::M4a=>{
                 let converted=work.join(format!("converted.{extension}"));
-                transcode::convert(&raw_path,&converted,&opts.bitrate,matches!(opts.format,Format::Mp3)).await?;
+                transcode::convert(&opts.converter, &raw_path,&converted,&opts.bitrate,matches!(opts.format,Format::Mp3)).await?;
                 converted
             }
         };
         publish(&prepared,&target,opts.force).await?;
+        if let Some(files) = &opts.completed { if let Ok(mut files) = files.lock() { files.push(target.clone()); } }
         if opts.json {
             let meta=serde_json::json!({"provider":provider.name(),"id":resolved.id,"title":resolved.title,
                 "artist":resolved.artist,"source_url":raw,"file":target.file_name().and_then(|s|s.to_str())});
@@ -134,13 +148,59 @@ async fn one(raw: &str, opts: &Options, registry: &Registry, out: &Path) -> Resu
             let mut sidecar=options.open(suffix(&target,".json")).await?;
             sidecar.write_all(&serde_json::to_vec_pretty(&meta)?).await?;
         }
-        println!("saved {}",target.display());
+        if !opts.quiet { println!("saved {}",target.display()); }
         Ok::<_,Error>(())
     }.await;
     let Workspace { path, lock } = workspace;
     drop(lock);
     if let Err(error) = tokio::fs::remove_dir_all(&path).await {
         eprintln!("workspace cleanup: {}: {error}", path.display());
+    }
+    operation
+}
+/// Convert a user-selected local source without moving or rewriting it.
+pub async fn convert_local(source: &Path, opts: &Options) -> Result<PathBuf> {
+    let source = tokio::fs::canonicalize(source).await?;
+    if !source.is_file() {
+        return Err(Error::Msg("Choose an audio file".into()));
+    }
+    let extension = match opts.format {
+        Format::Mp3 => "mp3",
+        Format::M4a => "m4a",
+        Format::Keep => return Err(Error::Msg("Choose MP3 or M4A for conversion".into())),
+    };
+    tokio::fs::create_dir_all(&opts.out).await?;
+    let out = tokio::fs::canonicalize(&opts.out).await?;
+    let stem = source.file_stem().unwrap_or_default().to_string_lossy();
+    let target = out.join(format!(
+        "{}_{}k.{extension}",
+        sanitize(&stem),
+        opts.bitrate.trim_end_matches('k')
+    ));
+    if target.exists() {
+        return Err(Error::Msg(
+            "Destination already exists. Choose another output folder or bitrate.".into(),
+        ));
+    }
+    let workspace = workspace(&out)?;
+    let converted = workspace.path.join(format!("converted.{extension}"));
+    let operation = async {
+        transcode::convert(
+            &opts.converter,
+            &source,
+            &converted,
+            &opts.bitrate,
+            matches!(opts.format, Format::Mp3),
+        )
+        .await?;
+        publish(&converted, &target, false).await?;
+        Ok(target)
+    }
+    .await;
+    let Workspace { path, lock } = workspace;
+    drop(lock);
+    if let Err(error) = tokio::fs::remove_dir_all(&path).await {
+        eprintln!("workspace cleanup: {error}");
     }
     operation
 }
@@ -195,6 +255,13 @@ pub async fn run(urls: &[String], opts: &Options, registry: &Registry) -> Result
     let mut failures = 0;
     for raw in urls {
         if let Err(e) = one(raw, opts, registry, &out).await {
+            if let Some(errors) = &opts.errors {
+                if let Ok(mut errors) = errors.lock() {
+                    if errors.len() < 100 {
+                        errors.push(e.to_string().chars().take(2000).collect());
+                    }
+                }
+            }
             eprintln!("! {e}");
             failures += 1;
         }

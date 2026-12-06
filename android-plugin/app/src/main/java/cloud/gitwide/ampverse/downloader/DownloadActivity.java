@@ -1,0 +1,117 @@
+package cloud.gitwide.ampverse.downloader;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.*;
+import android.net.Uri;
+import android.os.*;
+import android.provider.DocumentsContract;
+import android.view.*;
+import android.widget.*;
+import com.arthenica.ffmpegkit.*;
+import org.json.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Phone-local Lab plug-in screen. Providers run through Android IPC, not in this UI. */
+public final class DownloadActivity extends Activity {
+ static final String PROVIDERS="cloud.gitwide.ampverse.DOWNLOAD_PROVIDER";
+ static final int SAVE=10,IMPORT=11,LOCAL=12;
+ final Handler main=new Handler(Looper.getMainLooper());
+ final ExecutorService files=Executors.newSingleThreadExecutor();
+ final ArrayList<Provider> providers=new ArrayList<>();
+ EditText link;Spinner providerChoice,format,bitrate;TextView status;ProgressBar progress;
+ Button download,cancel,open,library;Job current;Uri lastSaved,localSource;boolean closed;
+ static final class Provider {String name;ComponentName component;Provider(String n,ComponentName c){name=n;component=c;} }
+ final class Job {
+  final String id=UUID.randomUUID().toString(),source,extension;final String rate;final Uri destination;
+  final File directory,raw,converted;Messenger remote;boolean bound;volatile boolean cancelled;long conversion=-1;String stage="resolve";
+  final Messenger replies=new Messenger(new Handler(Looper.getMainLooper(),m->{reply(this,m);return true;}));
+  final Runnable deadline=()->fail(this,"Download timed out");
+  final ServiceConnection connection=new ServiceConnection(){
+   public void onServiceConnected(ComponentName name,IBinder binder){if(current!=Job.this||cancelled)return;remote=new Messenger(binder);send(Job.this,"resolve",null);}
+   public void onServiceDisconnected(ComponentName name){fail(Job.this,"Provider disconnected");}
+   public void onNullBinding(ComponentName name){fail(Job.this,"Provider rejected the connection");}
+   public void onBindingDied(ComponentName name){fail(Job.this,"Provider connection ended");}
+  };
+  Job(String url,String ext,Uri uri){source=url;extension=ext;rate=bitrate.getSelectedItem().toString()+"k";destination=uri;directory=new File(getCacheDir(),"download-"+id);raw=new File(directory,"source.audio");converted=new File(directory,"result."+ext);}
+ }
+ TextView text(String value,int size){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(0xffedf3f6);v.setPadding(8,10,8,6);return v;}
+ Button button(String title,Runnable action){Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));b.setOnClickListener(v->action.run());return b;}
+ @Override public void onCreate(Bundle saved){super.onCreate(saved);
+  ScrollView scroll=new ScrollView(this);LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(20,20,20,30);body.setBackgroundColor(0xff0b141a);scroll.addView(body);scroll.setFitsSystemWindows(true);setContentView(scroll);
+  body.addView(text("ϟ AMP VERSE · Downloader",24));body.addView(text("Save audio on this phone, then open it in Lab. No server needed.",15));
+  body.addView(text("Audio link",16));link=new EditText(this);link.setSingleLine(true);link.setTextColor(0xffedf3f6);link.setHintTextColor(0xffa7bac5);link.setHint("Paste an audio link");link.setInputType(17);body.addView(link);
+  body.addView(button("Paste",()->{ClipboardManager clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(clipboard.hasPrimaryClip()&&clipboard.getPrimaryClip().getItemCount()>0)link.setText(clipboard.getPrimaryClip().getItemAt(0).coerceToText(this));}));
+  body.addView(text("Provider",16));providerChoice=new Spinner(this);body.addView(providerChoice);body.addView(button("Add provider manifest",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}));
+  body.addView(text("Save as",16));format=new Spinner(this);format.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"MP3","M4A"}));body.addView(format);
+  body.addView(text("Bitrate (kbps)",16));bitrate=new Spinner(this);bitrate.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"128","192","256","320"}));bitrate.setSelection(1);body.addView(bitrate);
+  body.addView(button("Choose local audio to convert",()->{if(current!=null)return;Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"}).addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,LOCAL);}));
+  body.addView(button("Use audio link instead",()->{if(current==null){localSource=null;status.setText("Paste an audio link, then Download / Convert.");}}));
+  body.addView(text("Conversion keeps your original file. Higher bitrate does not improve source quality.",13));
+  download=button("Download / Convert",()->chooseDestination());download.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xffffd600));download.setTextColor(0xff081015);body.addView(download);
+  progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(1000);body.addView(progress);status=text("Ready. The included provider accepts direct audio-file links.",15);body.addView(status);
+  cancel=button("Cancel",()->{if(current!=null)fail(current,"Canceled. Existing music was kept.");});cancel.setEnabled(false);body.addView(cancel);
+  open=button("Send to Lab",()->{if(lastSaved==null)return;Intent i=new Intent("cloud.gitwide.ampverse.OPEN_IN_LAB").setDataAndType(lastSaved,"audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);i.setClipData(ClipData.newRawUri("Downloaded audio",lastSaved));try{startActivity(Intent.createChooser(i,"Open in AMP Lab"));}catch(ActivityNotFoundException e){status.setText("Install the compatible AMP Lab update to open this audio. Your saved file is available in Files.");}});open.setEnabled(false);body.addView(open);
+  library=button("Send to Library",()->handoff("cloud.gitwide.ampverse.ADD_TO_LIBRARY","Send to Library"));library.setEnabled(false);body.addView(library);
+  body.addView(text("Only compatible providers can handle a source. Provider add-ons are installed separately; importing a manifest does not install executable code.",13));refreshProviders();
+ }
+ void handoff(String action,String title){if(lastSaved==null)return;Intent intent=new Intent(action).setDataAndType(lastSaved,"audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);intent.setClipData(ClipData.newRawUri("Saved audio",lastSaved));if(intent.resolveActivity(getPackageManager())==null){status.setText("Install the compatible AMP Verse update first. Your saved audio stays in its current location.");return;}try{startActivity(Intent.createChooser(intent,title));}catch(ActivityNotFoundException e){status.setText("No compatible AMP Verse app is installed.");}}
+ void refreshProviders(){
+  providers.clear();HashSet<ComponentName> seen=new HashSet<>();
+  for(ResolveInfo found:getPackageManager().queryIntentServices(new Intent(PROVIDERS),PackageManager.GET_META_DATA)){
+   ServiceInfo service=found.serviceInfo;if(service==null||(!service.exported&&!service.packageName.equals(getPackageName()))||service.metaData==null||service.metaData.getInt("amp.provider.protocol")!=1)continue;
+   ComponentName component=new ComponentName(service.packageName,service.name);if(seen.add(component))providers.add(new Provider(service.metaData.getString("amp.provider.name",service.name),component));
+  }
+  try{JSONArray saved=new JSONArray(getPreferences(0).getString("providers","[]"));for(int n=0;n<saved.length();n++){JSONObject item=saved.getJSONObject(n);ComponentName c=ComponentName.unflattenFromString(item.getString("component"));if(c!=null&&seen.add(c)){ServiceInfo service=getPackageManager().getServiceInfo(c,PackageManager.GET_META_DATA);if(service.exported)providers.add(new Provider(item.getString("name"),c));}}}catch(Exception ignored){}
+  providers.sort((a,b)->a.name.compareToIgnoreCase(b.name));ArrayList<String> names=new ArrayList<>();for(Provider p:providers)names.add(p.name);providerChoice.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names));
+ }
+ void chooseDestination(){
+  if(current!=null)return;if(localSource==null&&link.getText().toString().trim().isEmpty()){status.setText("Paste a link first.");return;}if(localSource==null&&providers.isEmpty()){status.setText("Install a compatible provider first.");return;}
+  Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(format.getSelectedItemPosition()==0?"audio/mpeg":"audio/mp4").putExtra(Intent.EXTRA_TITLE,"AMP Audio."+(format.getSelectedItemPosition()==0?"mp3":"m4a"));startActivityForResult(save,SAVE);
+ }
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null)return;
+  if(request==LOCAL){localSource=data.getData();try{getContentResolver().takePersistableUriPermission(localSource,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}status.setText("Local audio selected. Choose bitrate, then Download / Convert.");return;}
+  if(request==IMPORT){importProvider(data.getData());return;}
+  if(request==SAVE){try{getContentResolver().takePersistableUriPermission(data.getData(),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);}catch(SecurityException ignored){}begin(data.getData());}
+ }
+ void importProvider(Uri uri){
+  try(InputStream input=getContentResolver().openInputStream(uri)){
+   ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[4096];int n;while((n=input.read(buffer))!=-1){if(bytes.size()+n>65536)throw new IOException("Provider manifest is too large");bytes.write(buffer,0,n);}
+   JSONObject item=new JSONObject(bytes.toString("UTF-8"));String name=item.getString("name");ComponentName c=ComponentName.unflattenFromString(item.getString("component"));if(c==null||name.isEmpty()||name.length()>128)throw new IOException("Invalid Android provider manifest");ServiceInfo service=getPackageManager().getServiceInfo(c,PackageManager.GET_META_DATA);if((!service.exported&&!service.packageName.equals(getPackageName()))||service.metaData==null||service.metaData.getInt("amp.provider.protocol")!=1)throw new IOException("Provider is not compatible with this app");
+   new AlertDialog.Builder(this).setTitle("Add "+name+"?").setMessage("This installed provider will receive links you select and a temporary output for each download.").setPositiveButton("Add provider",(dialog,which)->{try{JSONArray list=new JSONArray(getPreferences(0).getString("providers","[]"));list.put(new JSONObject().put("name",name).put("component",c.flattenToString()));getPreferences(0).edit().putString("providers",list.toString()).apply();refreshProviders();status.setText("Provider added.");}catch(Exception e){status.setText(e.getMessage());}}).setNegativeButton("Cancel",null).show();
+  }catch(Exception e){status.setText("Cannot add provider: "+e.getMessage()+". Android providers need an installed component; desktop executables do not run here.");}
+ }
+ void begin(Uri destination){
+  Job job=new Job(link.getText().toString().trim(),format.getSelectedItemPosition()==0?"mp3":"m4a",destination);if(!job.directory.mkdir()){status.setText("Cannot prepare temporary storage");return;}
+  current=job;download.setEnabled(false);providerChoice.setEnabled(false);format.setEnabled(false);bitrate.setEnabled(false);cancel.setEnabled(true);open.setEnabled(false);library.setEnabled(false);progress.setIndeterminate(true);status.setText("Inspecting link…");
+  if(localSource!=null){Uri source=localSource;status.setText("Reading selected audio…");main.postDelayed(job.deadline,180000);files.execute(()->{try(InputStream input=getContentResolver().openInputStream(source);OutputStream output=new FileOutputStream(job.raw)){if(input==null)throw new IOException("Cannot open selected audio");byte[] buffer=new byte[65536];long total=0;int n;while((n=input.read(buffer))!=-1){if(job.cancelled)throw new IOException("Canceled");total+=n;if(total>512L*1024*1024)throw new IOException("Selected audio exceeds 512 MB");output.write(buffer,0,n);}if(total==0)throw new IOException("Selected file is empty");main.post(()->{if(current==job&&!job.cancelled)convert(job);});}catch(Exception e){main.post(()->fail(job,e.getMessage()));}});return;}
+  int selected=providerChoice.getSelectedItemPosition();if(selected<0||selected>=providers.size()){fail(job,"Selected provider is no longer available");return;}Provider provider=providers.get(selected);
+  try{job.bound=bindService(new Intent(PROVIDERS).setComponent(provider.component),job.connection,BIND_AUTO_CREATE);if(!job.bound)fail(job,"Cannot connect to provider");else main.postDelayed(job.deadline,180000);}catch(Exception e){fail(job,e.getMessage());}
+ }
+ void send(Job job,String verb,ParcelFileDescriptor output){
+  try{JSONObject request=new JSONObject().put("request_id",job.id).put("verb",verb).put("url",job.source);Message message=Message.obtain();Bundle data=new Bundle();data.putString("json",request.toString());if(output!=null)data.putParcelable("out",output);message.setData(data);message.replyTo=job.replies;job.remote.send(message);}catch(Exception e){if(!verb.equals("cancel"))fail(job,"Provider communication failed: "+e.getMessage());}
+ }
+ void reply(Job job,Message message){
+  if(current!=job||job.cancelled||closed)return;
+  try{String text=message.getData().getString("json","");if(text.length()>1048576)throw new IOException("Provider reply too large");JSONObject result=new JSONObject(text);if(!job.id.equals(result.optString("request_id")))throw new IOException("Provider reply belongs to a different download");if(!result.optBoolean("ok"))throw new IOException(result.optString("error","Provider failed"));
+   if(result.optString("event").equals("progress")){long bytes=result.optLong("bytes"),total=result.optLong("total",-1);progress.setIndeterminate(total<=0);if(total>0)progress.setProgress((int)Math.min(1000,bytes*1000/total));status.setText("Downloading · "+bytes/1048576+" MB"+(total>0?" of "+total/1048576+" MB":""));return;}
+   if(job.stage.equals("resolve")){job.stage="fetch";status.setText("Downloading audio…");try(ParcelFileDescriptor output=ParcelFileDescriptor.open(job.raw,ParcelFileDescriptor.MODE_CREATE|ParcelFileDescriptor.MODE_TRUNCATE|ParcelFileDescriptor.MODE_WRITE_ONLY)){send(job,"fetch",output);}return;}
+   if(job.stage.equals("fetch")){if(job.raw.length()==0)throw new IOException("Provider returned an empty file");convert(job);}
+  }catch(Exception error){fail(job,error.getMessage());}
+ }
+ void convert(Job job){
+  main.removeCallbacks(job.deadline);main.postDelayed(job.deadline,1800000);job.stage="convert";status.setText("Converting to "+job.extension.toUpperCase(Locale.ROOT)+"…");progress.setIndeterminate(true);
+  String[] args={"-hide_banner","-nostdin","-n","-v","error","-protocol_whitelist","file,pipe","-i",job.raw.toString(),"-map","0:a:0","-vn","-c:a",job.extension.equals("mp3")?"libmp3lame":"aac","-ar","44100","-b:a",job.rate,"-f",job.extension.equals("mp3")?"mp3":"mp4",job.converted.toString()};
+  FFmpegSession session=FFmpegKit.executeWithArgumentsAsync(args,finished->main.post(()->{if(current!=job||closed||job.cancelled)return;if(!ReturnCode.isSuccess(finished.getReturnCode())){fail(job,"Audio conversion failed");return;}files.execute(()->publish(job));}));job.conversion=session.getSessionId();
+ }
+ void publish(Job job){
+  try{if(job.cancelled||job.converted.length()==0)throw new IOException("Conversion canceled or empty");try(InputStream input=new FileInputStream(job.converted);OutputStream output=getContentResolver().openOutputStream(job.destination,"wt")){if(output==null)throw new IOException("Cannot open save destination");byte[] bytes=new byte[65536];int n;while((n=input.read(bytes))!=-1){if(job.cancelled)throw new IOException("Canceled");output.write(bytes,0,n);}output.flush();}
+   main.post(()->{if(current!=job)return;lastSaved=job.destination;release(job);status.setText("Saved on this phone. Open it in AMP Lab or find it in Files.");open.setEnabled(true);library.setEnabled(true);progress.setIndeterminate(false);progress.setProgress(1000);});
+  }catch(Exception e){main.post(()->fail(job,e.getMessage()));}
+ }
+ void fail(Job job,String message){if(current!=job)return;job.cancelled=true;if(job.remote!=null)send(job,"cancel",null);if(job.conversion>=0)FFmpegKit.cancel(job.conversion);release(job);files.execute(()->{try{DocumentsContract.deleteDocument(getContentResolver(),job.destination);}catch(Exception ignored){}});status.setText(message==null?"Download failed":message);progress.setIndeterminate(false);progress.setProgress(0);}
+ void release(Job job){main.removeCallbacks(job.deadline);if(job.bound){try{unbindService(job.connection);}catch(Exception ignored){}job.bound=false;}current=null;download.setEnabled(true);providerChoice.setEnabled(true);format.setEnabled(true);bitrate.setEnabled(true);cancel.setEnabled(false);files.execute(()->{job.raw.delete();job.converted.delete();job.directory.delete();});}
+ @Override protected void onDestroy(){closed=true;if(current!=null)fail(current,"Download closed");files.shutdown();super.onDestroy();}
+}

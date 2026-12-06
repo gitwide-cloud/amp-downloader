@@ -1,4 +1,5 @@
 mod engine;
+mod plugin_ui;
 mod provider;
 mod template;
 mod transcode;
@@ -22,6 +23,10 @@ struct Cli {
     /// Directory holding provider folders
     #[arg(long, global = true, value_name = "DIR")]
     providers_dir: Option<PathBuf>,
+
+    /// Run inside the AMP Verse plug-in host
+    #[arg(long, hide = true)]
+    amp_plugin: bool,
 
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -100,6 +105,9 @@ fn provider_root(explicit: Option<PathBuf>) -> PathBuf {
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
+    if cli.amp_plugin {
+        return plugin_ui::run().await;
+    }
     let root = provider_root(cli.providers_dir.clone());
 
     match cli.cmd {
@@ -193,7 +201,11 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let opts = Options {
+                completed: None,
                 out: args.out,
+                quiet: false,
+                errors: None,
+                converter: "ffmpeg".into(),
                 format: args.format,
                 bitrate: args.bitrate,
                 json: args.json,

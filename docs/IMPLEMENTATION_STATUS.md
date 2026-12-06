@@ -1,0 +1,17 @@
+# Client add-on implementation — 2026-12-06
+
+Source-only candidate. No GitHub push, release or household installation in this pass.
+
+- Desktop API-2 GUI: URL download, local file selection, MP3/M4A, four bitrates, cancellation, completed-file Lab/Library calls.
+- Eleven executable GUI checks pass, including real conversion/decode, source preservation, overwrite refusal and granted/ungranted handoff protocol.
+- Android local converter/download APK assembles and passes lint. Host Full Java source type-check passes including content-URI Library handoff. No connected device at check time; runtime IPC/URI persistence/audio remain unqualified.
+- Desktop host integration in V:/AMPVerse/Worktrees/downloader-launcher. Full amp-player native check passed; selected-file source persistence/cue/audio-preservation test passed; all three amp-plugin capability tests passed.
+- Android Library reads embedded metadata but local DJ analysis and online enrichment are not implemented. This is an explicit remaining feature, not a hidden server dependency.
+- Desktop metadata identification produces review suggestions; it does not automatically overwrite source tags.
+- Desktop Check result is still explicit because the existing API-2 host has no job-status push delivery.
+- First Windows host check failed before compilation with transient rustc launch error 193. The smaller amp-plugin check subsequently passed. Full check restarted only after verifying rustc --version succeeds.
+- Two CLI runs timed out the healthy three-second NAS Python fixture. Measured independent imports at 9.4046542 seconds. All 26 CLI checks then passed with the same unmodified assertions using an isolated local-temp Python runtime and generated local fixtures; engine/source/artifacts remain on their existing paths.
+
+Do not present host compilation or protocol fixture success as a phone runtime test.
+
+Pixel 7 connected: cloud.gitwide.ampverse is RC33/versionCode77; no LAB_ADDON activities or downloader package are installed. No phone installation or update was performed. New candidate is debug-signed and not in the normal updater catalog.

@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <queries><intent><action android:name="cloud.gitwide.ampverse.ADD_TO_LIBRARY"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content"/><data android:mimeType="audio/*"/></intent><intent><action android:name="cloud.gitwide.ampverse.DOWNLOAD_PROVIDER"/></intent><package android:name="cloud.gitwide.ampverse"/><package android:name="cloud.gitwide.ampverse.lab"/></queries>
+ <application android:label="AMP Downloader" android:icon="@android:drawable/stat_sys_download" android:allowBackup="false" android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Material.NoActionBar">
+  <activity android:name=".DownloadActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+   <intent-filter><action android:name="cloud.gitwide.ampverse.LAB_ADDON"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
+   <meta-data android:name="amp.lab.addon" android:value="1"/>
+  </activity>
+  <service android:name=".DirectProviderService" android:exported="false" android:process=":direct_provider">
+   <intent-filter><action android:name="cloud.gitwide.ampverse.DOWNLOAD_PROVIDER"/></intent-filter>
+   <meta-data android:name="amp.provider.protocol" android:value="1"/>
+   <meta-data android:name="amp.provider.name" android:value="Direct audio files"/>
+   <meta-data android:name="amp.provider.hosts" android:value="*"/>
+  </service>
+ </application>
+</manifest>

@@ -1,8 +1,20 @@
 # AMP Downloader
 
-A small command-line audio engine for external providers. Copy a provider directory into `providers/` to add support without rebuilding the executable. Providers are separate programs speaking a one-request JSON protocol; the engine has no network client or built-in service adapters.
+An AMP Verse desktop/Android downloader and local audio converter, with a command-line engine for external providers. Copy a provider directory into `providers/` to add support without rebuilding the executable. Providers are separate programs speaking a one-request JSON protocol; the engine has no network client or built-in service adapters.
 
-## Windows usage
+## Graphical add-on
+
+Choose a local WAV, M4A, MP4 or other supported audio file, select MP3/M4A and 128/192/256/320 kbps, then convert. Downloads use separately installed providers. A higher bitrate does not restore lost quality.
+
+After completion, **Send to Lab** opens the file for editing; **Send to Library** stores a reference to its existing location. Neither handoff moves or copies music. Keep the saved file accessible. Conversion uses temporary processing files and produces the chosen new output.
+
+Desktop handoffs require the matching AMP Verse host update, with `lab.open` and `library.add_reference` permissions. Older hosts cannot load the new capability manifest. The updated desktop host queues only the chosen song for the optional analysis engine and requests missing-metadata suggestions for review. Existing cues and original MP3 tags stay protected.
+
+Android is a separate client APK discovered through Lab add-ons. Providers are installed Android services, not desktop executables. Downloads and conversion work locally. Library handoff requires a compatible base app and persistent document access; it reads embedded tags but **Android local DJ analysis and online metadata enrichment are not implemented yet**. No Companion or server is required. Physical Android handoffs remain unqualified until device testing.
+
+The API-2 desktop host currently refreshes job status after an explicit action (**Check result**). This is not background push progress. Android providers push progress through IPC.
+
+## Command-line usage
 
 ```powershell
 amp-downloader.exe providers list
@@ -20,7 +32,7 @@ This package includes a provider scaffold and an optional external direct-audio 
 
 Existing output is skipped unless `--force` is supplied. Each item has an isolated workspace. Completed and failed items clean their own temporary workspace, and the remaining URLs continue. At startup, tagged abandoned workspaces are swept only when their ownership lock is free; active runs and unrelated partial files are left alone. Failures produce a nonzero exit status; they are not silently reported as success. Provider responses are bounded, timed out and must explicitly report success. Discovery errors are reported while valid providers remain available. The default timeout is 180 seconds per provider call.
 
-See [the provider contract](docs/PROVIDER.md). This is the Windows engine foundation for a planned desktop/Android Lab add-on; graphical client integration and the Android runtime are not yet built. No server is required or planned as a download relay.
+See [the provider contract](docs/PROVIDER.md). The Windows `.ampplugin` package provides a graphical AMP Verse add-on. Install it through Add-ons & Updates → Third-party plug-ins → Install plug-in package, then open Downloader. The package includes the Python runtime for its direct-audio provider. It uses the installed audio converter shown in its settings. This host requires an explicit Check result action for updated job status. Android integration is still under development. No server is required or planned as a download relay.
 
 ## Build
 

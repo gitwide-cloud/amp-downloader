@@ -3,8 +3,14 @@ use std::path::Path;
 use std::process::Stdio;
 use tokio::process::Command;
 
-pub async fn convert(src: &Path, dst: &Path, bitrate: &str, mp3: bool) -> Result<()> {
-    let mut command = Command::new("ffmpeg");
+pub async fn convert(
+    program: &Path,
+    src: &Path,
+    dst: &Path,
+    bitrate: &str,
+    mp3: bool,
+) -> Result<()> {
+    let mut command = Command::new(program);
     command
         .args([
             "-hide_banner",
@@ -23,6 +29,8 @@ pub async fn convert(src: &Path, dst: &Path, bitrate: &str, mp3: bool) -> Result
             "-vn",
             "-codec:a",
             if mp3 { "libmp3lame" } else { "aac" },
+            "-ar",
+            "44100",
             "-b:a",
             bitrate,
             "-f",
