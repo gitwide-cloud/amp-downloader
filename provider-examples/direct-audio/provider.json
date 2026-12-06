@@ -1,0 +1,12 @@
+{
+  "name": "direct-audio",
+  "description": "Directly accessible audio files; not web page extraction.",
+  "hosts": [
+    "*"
+  ],
+  "run": [
+    "python",
+    "main.py"
+  ],
+  "timeout_secs": 300
+}

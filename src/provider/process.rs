@@ -1,0 +1,182 @@
+//! Provider driver. One request object on stdin, one response object on stdout.
+//! The provider does its own networking; the core only hands it a URL and,
+//! for fetch, an absolute output path to write.
+
+use std::path::Path;
+use std::process::Stdio;
+
+use serde_json::{json, Value};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::Command;
+
+use super::{Error, Provider, Result};
+
+fn fail(provider: &Provider, message: impl Into<String>) -> Error {
+    Error::Provider {
+        provider: provider.name().to_string(),
+        message: message.into(),
+    }
+}
+
+fn split(provider: &Provider) -> Result<(String, Vec<String>)> {
+    let mut argv = provider.manifest.run.clone();
+    if argv.is_empty() {
+        return Err(fail(provider, "manifest has empty run"));
+    }
+    let mut prog = argv.remove(0);
+    let local = provider.dir.join(&prog);
+    if local.is_file() {
+        prog = local.to_string_lossy().into_owned();
+    } else if cfg!(windows) && local.extension().is_none() && local.with_extension("exe").is_file()
+    {
+        prog = local.with_extension("exe").to_string_lossy().into_owned();
+    }
+    Ok((prog, argv))
+}
+
+async fn call(provider: &Provider, request: Value) -> Result<Value> {
+    let (prog, args) = split(provider)?;
+
+    let mut child = Command::new(&prog)
+        .args(&args)
+        .current_dir(&provider.dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| fail(provider, format!("spawn {prog}: {e}")))?;
+
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| fail(provider, "no stdin"))?;
+    let stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| fail(provider, "no stdout"))?;
+    let stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| fail(provider, "no stderr"))?;
+    let execution = async {
+        let mut payload = serde_json::to_vec(&request)?;
+        payload.push(b'\n');
+        stdin.write_all(&payload).await?;
+        drop(stdin);
+        let (status, stdout, stderr) = tokio::join!(
+            child.wait(),
+            limited(stdout_pipe, 1_048_576),
+            limited(stderr_pipe, 65_536)
+        );
+        Ok::<_, Error>((status?, stdout?, stderr?))
+    };
+    let (status, stdout_bytes, stderr_bytes) =
+        match tokio::time::timeout(provider.timeout(), execution).await {
+            Ok(result) => result.map_err(|e| fail(provider, e.to_string()))?,
+            Err(_) => {
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                return Err(fail(
+                    provider,
+                    format!("timed out after {}s", provider.timeout().as_secs()),
+                ));
+            }
+        };
+    if !status.success() {
+        return Err(fail(provider, format!("exited unsuccessfully: {status}")));
+    }
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
+    let stderr = String::from_utf8_lossy(&stderr_bytes);
+
+    let value: Value = match serde_json::from_str(stdout.trim()) {
+        Ok(v) => v,
+        Err(_) => {
+            let tail: String = stderr.lines().rev().take(5).collect::<Vec<_>>().join(" | ");
+            return Err(fail(
+                provider,
+                format!(
+                    "bad response (exit {}): {}",
+                    status.code().unwrap_or(-1),
+                    if tail.is_empty() {
+                        "no output".into()
+                    } else {
+                        tail
+                    }
+                ),
+            ));
+        }
+    };
+
+    if value.get("ok").and_then(Value::as_bool) != Some(true) {
+        let msg = value
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("unspecified");
+        return Err(fail(provider, msg));
+    }
+
+    Ok(value)
+}
+
+pub struct Resolved {
+    pub id: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub container: String,
+}
+
+pub async fn resolve(provider: &Provider, url: &str) -> Result<Resolved> {
+    let v = call(provider, json!({ "verb": "resolve", "url": url })).await?;
+    let id = v
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fail(provider, "response has no id"))?
+        .to_string();
+    Ok(Resolved {
+        id,
+        title: v
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        artist: v.get("artist").and_then(Value::as_str).map(str::to_string),
+        container: v
+            .get("container")
+            .and_then(Value::as_str)
+            .unwrap_or("bin")
+            .to_string(),
+    })
+}
+
+pub async fn fetch(provider: &Provider, url: &str, id: &str, out: &Path) -> Result<u64> {
+    call(
+        provider,
+        json!({
+            "verb": "fetch",
+            "url": url,
+            "id": id,
+            "out": out.to_string_lossy(),
+        }),
+    )
+    .await?;
+
+    let meta = std::fs::symlink_metadata(out)
+        .map_err(|_| fail(provider, "reported success but wrote no file"))?;
+    if !meta.file_type().is_file() || meta.len() == 0 {
+        return Err(fail(provider, "wrote a zero-byte file"));
+    }
+    Ok(meta.len())
+}
+
+pub async fn ping(provider: &Provider) -> Result<()> {
+    call(provider, json!({ "verb": "ping" })).await.map(|_| ())
+}
+async fn limited(reader: impl AsyncRead + Unpin, limit: u64) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes).await?;
+    if bytes.len() as u64 > limit {
+        return Err(Error::Msg("provider output exceeds protocol limit".into()));
+    }
+    Ok(bytes)
+}
