@@ -10,6 +10,7 @@ for file in a.python_runtime.iterdir():
   items['bin/runtime/python/'+file.name]=file.read_bytes()
 items['bin/runtime/python/python312._pth']=b'python312.zip\n.\n'
 manifest=json.loads((root/'provider-examples/direct-audio/provider.json').read_text());manifest['run'][0]='../../runtime/python/python.exe'
+manifest['amp_runtime']='python'
 items['bin/providers/direct-audio/provider.json']=(json.dumps(manifest,indent=2)+'\n').encode()
 items['bin/providers/direct-audio/main.py']=(root/'provider-examples/direct-audio/main.py').read_bytes()
 for name in ('README.md','LICENSE','THIRD_PARTY_NOTICES.md'):items[name]=(root/name).read_bytes()

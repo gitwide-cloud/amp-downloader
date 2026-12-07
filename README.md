@@ -6,13 +6,15 @@ An AMP Verse desktop/Android downloader and local audio converter, with a comman
 
 Choose a local WAV, M4A, MP4 or other supported audio file, select MP3/M4A and 128/192/256/320 kbps, then convert. Downloads use separately installed providers. Providers with playlist support can populate a preview with track checkboxes; select the songs you want, then Download selected. Preview never starts downloads. A higher bitrate does not restore lost quality.
 
+In the Windows 0.1.4 add-on, **Provider settings → Import provider ZIP…** reviews and installs a provider package, including its bundled dependencies. Replacing a provider keeps a backup. **Save provider guide (.md)** saves the built-in plain-English instructions, technical contract and an AI prompt. The [same guide is in this repository](docs/PROVIDER_ZIP_GUIDE.md).
+
 After completion, **Send to Lab** opens the file for editing; **Send to Library** stores a reference to its existing location. Neither handoff moves or copies music. Keep the saved file accessible. Conversion uses temporary processing files and produces the chosen new output.
 
 Desktop handoffs require the matching AMP Verse host update, with `lab.open` and `library.add_reference` permissions. Older hosts cannot load the new capability manifest. The updated desktop host queues only the chosen song for the optional analysis engine and requests missing-metadata suggestions for review. Existing cues and original MP3 tags stay protected.
 
 Android is a separate client APK discovered through Lab add-ons. Providers are installed Android services, not desktop executables. Downloads and conversion work locally. Library handoff requires a compatible base app and persistent document access; it reads embedded tags but **Android local DJ analysis and online metadata enrichment are not implemented yet**. No Companion or server is required. Physical Android handoffs remain unqualified until device testing.
 
-The API-2 desktop host currently refreshes job status after an explicit action (**Check result**). This is not background push progress. Android providers push progress through IPC.
+Desktop tasks notify the API-2 host when progress or results change. Android providers push progress through IPC.
 
 ## Command-line usage
 
@@ -34,7 +36,7 @@ Existing output is skipped unless `--force` is supplied. Each item has an isolat
 
 See [the provider contract](docs/PROVIDER.md). The Windows `.ampplugin` package provides a graphical AMP Verse add-on. Use Add-ons & Updates to download and review a published package or choose Install plug-in package for a local file. Open Downloader directly from the main navigation after installation. Feature cards keep link entry and file selection on the left, results and playlist checkboxes on the right, and Library/Lab actions below the results.
 
-This testing package requires the matching updated AMP Verse API-2 host with workspace layout and Lab/Library handoff support. Stock RC35 does not include those host changes. The package includes the Python runtime for its direct-audio provider and uses the installed audio converter shown in its settings. Job status updates on an explicit Check result action. Android integration is still under development. No server is required or planned as a download relay.
+This testing package requires the matching updated AMP Verse API-2 host with workspace layout and Lab/Library handoff support. Stock RC35 does not include those host changes. The package includes the Python runtime for its direct-audio provider and uses the installed audio converter shown in its settings. Android integration is still under development. No server is required or planned as a download relay.
 
 ## Build
 

@@ -24,6 +24,12 @@ fn split(provider: &Provider) -> Result<(String, Vec<String>)> {
         return Err(fail(provider, "manifest has empty run"));
     }
     let mut prog = argv.remove(0);
+    if provider.manifest.amp_runtime.as_deref() == Some("python") {
+        prog = super::python_runtime()
+            .map_err(|e| fail(provider, e.to_string()))?
+            .to_string_lossy()
+            .into_owned();
+    }
     let local = provider.dir.join(&prog);
     if local.is_file() {
         prog = local.to_string_lossy().into_owned();

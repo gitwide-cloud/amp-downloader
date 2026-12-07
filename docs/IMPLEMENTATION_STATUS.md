@@ -1,5 +1,27 @@
 # Client add-on implementation — 2026-12-06
 
+## Windows provider packages and embedded guide — 0.1.4 candidate
+
+Source now includes ZIP review/import, explicit replacement with backups,
+per-provider vendored Python packages, current-runtime binding and the built-in
+Markdown handoff export. Existing provider identity is matched even when its
+folder has a different name. Damaged ZIPs, unrelated/conflicting destinations,
+changed archives and concurrent destination creation leave existing data intact.
+Import never executes a provider; Check providers is a separate action.
+
+Local evidence: 21 ZIP fixtures; 7 Rust unit tests; strict all-target Clippy;
+26 CLI regressions; 25 existing graphical workflows; new end-to-end ZIP/guide
+workflow; 5 clean-package checks including that workflow using the bundled
+Python with no ambient runtime. A fixture initially started its server timeout
+before earlier UI phases completed; initialization moved to the actual fetch
+phase, keeping the same timeout/assertions. Logs and candidate artifact are at
+V:/AMPVerse/Build/downloader-provider-import. Final independent reviews and CI
+are pending; no 0.1.4 release or household install is claimed here.
+
+The guide is embedded from docs/PROVIDER_ZIP_GUIDE.md, not fetched from GitHub.
+Native interactive file-picker/visual acceptance remains separate from the
+executable protocol checks. Android provider ZIP import is not implemented.
+
 ## Name-only Library ownership preview
 
 Implemented the requested recording-name check on desktop and Android source:

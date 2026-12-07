@@ -42,6 +42,9 @@ pub struct Manifest {
     /// argv, relative to the provider directory.
     #[serde(default = "default_run")]
     pub run: Vec<String>,
+    /// Imported portable packages explicitly select the current bundled runtime.
+    #[serde(default)]
+    pub amp_runtime: Option<String>,
     #[serde(default)]
     pub timeout_secs: Option<u64>,
 }
@@ -95,6 +98,28 @@ pub struct Registry {
     providers: Vec<Provider>,
 }
 
+pub fn python_runtime() -> Result<PathBuf> {
+    let path = if let Some(path) = std::env::var_os("AMPD_PYTHON") {
+        PathBuf::from(path)
+    } else {
+        let exe = std::env::current_exe()?;
+        let base = exe
+            .parent()
+            .ok_or_else(|| Error::Msg("Downloader runtime folder is missing".into()))?;
+        base.join(if cfg!(windows) {
+            "runtime/python/python.exe"
+        } else {
+            "runtime/python/bin/python3"
+        })
+    };
+    if !path.is_file() {
+        return Err(Error::Msg(
+            "Bundled Python is missing. Install the complete Downloader add-on package.".into(),
+        ));
+    }
+    Ok(path.canonicalize()?)
+}
+
 impl Registry {
     pub fn load(dir: &Path) -> Result<Self> {
         let mut providers = Vec::new();
@@ -123,6 +148,10 @@ impl Registry {
                 let manifest: Manifest = serde_json::from_slice(&bytes)?;
                 if manifest.hosts.is_empty()
                     || manifest.run.is_empty()
+                    || manifest
+                        .amp_runtime
+                        .as_deref()
+                        .is_some_and(|runtime| runtime != "python")
                     || manifest.name.is_empty()
                     || manifest.name.len() > 80
                     || !manifest
@@ -184,6 +213,7 @@ mod tests {
         let provider = Provider {
             dir: PathBuf::new(),
             manifest: Manifest {
+                amp_runtime: None,
                 name: "fixture".into(),
                 description: String::new(),
                 hosts: vec!["*".into()],

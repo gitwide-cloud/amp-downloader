@@ -1,5 +1,10 @@
 # AMP Downloader — adding another source
 
+For an installable ZIP, manual JSON authoring, or a prompt to hand to another AI,
+use [the provider ZIP guide](PROVIDER_ZIP_GUIDE.md). That file is embedded in the
+desktop Downloader and exported by **Save provider guide (.md)**. The remaining
+sections here also cover the separate Android APK service contract.
+
 Checkpoint: 2026-12-06. This document describes the current code, not a promise that every source or phone workflow is qualified.
 
 ## What to extend
