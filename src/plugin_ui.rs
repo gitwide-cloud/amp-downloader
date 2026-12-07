@@ -248,6 +248,13 @@ fn completed_choices(state: &Value, prefix: &str, job: Option<u64>, files: &[Val
             .to_string_lossy();
         children.push(json!({"kind":"toggle","id":format!("{prefix}-file-{index}"),"text":filename,"value":is_checked(file),"action":{"name":"check_completed_file","args":{"file":path}}}));
     }
+    children.push(json!({"kind":"button","id":format!("{prefix}-playlist"),"text":"Send selected to playlist…","action":if count>0 && state["playlist_import_available"]==true {json!({"name":"send_playlist","args":args.clone()})}else{Value::Null}}));
+    if state["playlist_import_available"] != true {
+        children.push(label(
+            &format!("{prefix}-playlist-unavailable"),
+            "Playlist import needs the updated AMP Verse host.",
+        ));
+    }
     children.push(json!({"kind":"row","id":format!("{prefix}-selected-actions"),"children":[
         icon(&format!("{prefix}-folder"),"Open output folder","folder","open_folder",args.clone(),false,true),
         icon(&format!("{prefix}-library"),"Send selected to Library","library","send_library",args.clone(),true,count>0),
@@ -1275,13 +1282,14 @@ pub async fn run() -> ExitCode {
                 }
             }
         }
+        state["playlist_import_available"] = json!(request["context"]["playlist_import"] == true);
         let mut calls = Vec::new();
         if request["type"] == "render" {
             state["handoff_grants"] = request["grants"].clone();
         }
         if request["type"] == "action" {
             let name = request["action"]["name"].as_str().unwrap_or("");
-            if matches!(name, "send_lab" | "send_library") {
+            if matches!(name, "send_lab" | "send_library" | "send_playlist") {
                 let capability = if name == "send_lab" {
                     "lab.open"
                 } else {
@@ -1321,10 +1329,22 @@ pub async fn run() -> ExitCode {
                             .is_some_and(|rows| rows.iter().any(|p| p.as_str() == file.to_str()))
                     });
                 }
-                if !granted {
+                if name == "send_playlist" && request["context"]["playlist_import"] != true {
+                    message = "Playlist import needs the updated AMP Verse host.".into();
+                } else if !granted {
                     message="This action needs the compatible AMP Verse host update and its permission grant.".into();
                 } else if files.is_empty() || files.iter().any(|p| !p.is_file()) {
                     message = "No completed file is available for this job.".into();
+                } else if name == "send_playlist" {
+                    let title = selected
+                        .and_then(|r| r["spec"]["title"].as_str())
+                        .unwrap_or("Downloaded songs")
+                        .chars()
+                        .take(180)
+                        .collect::<String>();
+                    calls.push(
+                        json!({"method":"library_playlist_import","paths":files,"name":title}),
+                    );
                 } else if name == "send_lab"
                     && request["action"]["args"]["selected_only"] == true
                     && files.len() != 1

@@ -136,6 +136,20 @@ else:print(json.dumps({{'ok':True}}))
   client.request('view_history');reply,_=client.request()
   assert any(n['id']=='history-file-0' and n['kind']=='toggle' for n in nodes(reply['tree']))
   checks.append('completed files have persistent checkboxes and selected-only Library/Lab handoffs')
+  client.request('check_completed_file',True,file=chosen_file)
+  reply,_=client.request('send_playlist',job=batch,selected_only=True);assert not reply['calls'],'older hosts must not receive unknown playlist calls'
+  client.context['playlist_import']=True;client.request()
+  reply,_=client.request('send_playlist',job=batch,selected_only=True)
+  assert reply['calls']==[{'method':'library_playlist_import','paths':[chosen_file],'name':'Fixture playlist'}]
+  assert Path(chosen_file).is_file()
+  other_file=record(batch)['files'][1]
+  client.request('check_completed_file',False,file=chosen_file);client.request('check_completed_file',True,file=other_file);client.request('check_completed_file',True,file=chosen_file)
+  reply,_=client.request('send_playlist',job=batch,selected_only=True)
+  assert reply['calls'][0]['paths']==record(batch)['files'], 'checkbox click order must not change source playlist order'
+  client.request('check_completed_file',False,file=other_file)
+  client.request('check_completed_file',False,file=chosen_file)
+  checks.append('selected playlist handoff carries source name/order and refuses unsupported hosts')
+
 
   inspect('fail');client.request('start_download');failed=client.state['selected_job'];inspect('good-after-failure');client.request('start_download');good=client.state['selected_job']
   client.wait(lambda s:record(good)['phase']=='Finished');assert record(failed)['phase']=='Failed'
