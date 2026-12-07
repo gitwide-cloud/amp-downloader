@@ -76,6 +76,7 @@ else:print(json.dumps({{'ok':True}}))
   info=client.state['inspection'];assert info['kind']=='song' and info['quality']=='128 kbps source' and info['artist']=='Fixture artist' and info['artwork']['bytes']==thumbnail
   assert client.state['playlist'][0]['selected'] and not fetches.exists()
   assert next(n for n in nodes(reply['tree']) if n['id']=='download')['text']=='Start download'
+  assert any(n['id']=='download' for n in nodes(next(n for n in nodes(reply['tree']) if n['id']=='result-actions'))), 'Start download must stay in the fixed bottom action bar'
   checks.append('inspection pushes a song card with artwork, metadata and source quality without audio fetching')
   client.request('clear_url');assert client.state['urls']=='' and client.state['inspection'] is None and client.state['playlist']==[]
   checks.append('Clear removes URL and stale result without starting a job')
@@ -83,7 +84,7 @@ else:print(json.dumps({{'ok':True}}))
    client.request('set_urls','https://gui.invalid/'+url);client.request('inspect_source')
    return client.wait(lambda s:(s.get('inspection') or {}).get('source')=='https://gui.invalid/'+url)
   def record(identity):return next(r for r in client.state['transfers'] if r['id']==identity)
-  inspect('delay-one');client.request('start_download');first=client.state['selected_job'];client.request('clear_url')
+  inspect('delay-one');client.request('start_download');first=client.state['selected_job'];assert client.state['view']=='queue', 'Start must open visible queue progress';client.request('start_download');assert len(client.state['transfers'])==1, 'repeated Start must not queue the same active batch twice';client.request('clear_url')
   inspect('delay-two');client.request('set_out',str(root/'other'));client.request('start_download');second=client.state['selected_job']
   assert first!=second and len(client.state['transfers'])==2
   reply,_=client.request('view_queue');assert len([n for n in nodes(reply['tree']) if n['kind']=='card' and n['id'] in [f'job-{first}',f'job-{second}']])==2

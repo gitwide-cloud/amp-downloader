@@ -13,7 +13,7 @@ use std::{
     },
 };
 use tokio::task::AbortHandle;
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spec {
     pub title: String,
     #[serde(default)]
@@ -99,6 +99,15 @@ impl Queue {
             return Err("Choose at least one song.".into());
         }
         let mut inner = self.inner.lock().map_err(|_| "Queue unavailable")?;
+        if let Some(item) = inner.items.iter().find(|i| {
+            i.record.spec == spec
+                && matches!(
+                    i.record.phase.as_str(),
+                    "Queued" | "Downloading" | "Converting" | "Canceling"
+                )
+        }) {
+            return Ok(item.record.id);
+        }
         if inner
             .items
             .iter()

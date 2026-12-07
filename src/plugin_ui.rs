@@ -284,10 +284,21 @@ fn tree(
         get(state, "urls").trim()
     };
     let belongs = |r: &&Value| view == "queue" || r["spec"]["source"].as_str() == Some(source);
-    let selected = state["selected_job"]
-        .as_u64()
-        .and_then(|id| records.iter().find(|r| r["id"].as_u64() == Some(id)))
-        .filter(belongs)
+    let selected = records
+        .iter()
+        .find(|r| {
+            belongs(r)
+                && matches!(
+                    r["phase"].as_str(),
+                    Some("Downloading" | "Converting" | "Canceling")
+                )
+        })
+        .or_else(|| {
+            state["selected_job"]
+                .as_u64()
+                .and_then(|id| records.iter().find(|r| r["id"].as_u64() == Some(id)))
+                .filter(belongs)
+        })
         .or_else(|| records.iter().rev().find(|r| belongs(r)));
     let left = json!({"kind":"column","id":"feature-cards","children":[
         card("download-feature",vec![feature_button("download-card","Downloader","view_downloader",!matches!(view,"converter"|"queue"|"history"|"settings")),json!({"kind":"input_actions","id":"url-entry","children":[input("urls","set_urls",get(state,"urls")),icon("clear-url","Clear URL","close","clear_url",json!({}),false,true),icon("confirm-url","Inspect URL","check","inspect_source",json!({}),false,true)]})]),
@@ -427,12 +438,6 @@ fn tree(
                     ),
                 ];
                 body.extend(options(state, "download"));
-                body.push(button(
-                    "download",
-                    "Start download",
-                    "start_download",
-                    chosen > 0 && !running,
-                ));
                 if info["kind"] == "playlist" {
                     let filter = if library.index.is_some() {
                         get(state, "ownership_filter")
@@ -522,7 +527,31 @@ fn tree(
         let mut node = card(
             "result-actions",
             vec![
+                if view.is_empty() || view == "downloader" {
+                    let inspected = state["inspection"].is_object()
+                        && state["inspection"]["source"].as_str() == Some(source)
+                        && state["inspection"]["providers"].as_str()
+                            == Some(get(state, "providers"));
+                    let chosen = state["playlist"].as_array().is_some_and(|rows| {
+                        rows.iter()
+                            .any(|r| r["selected"] == true && r["available"] == true)
+                    });
+                    button(
+                        "download",
+                        "Start download",
+                        "start_download",
+                        inspected && chosen && !running,
+                    )
+                } else {
+                    json!({"kind":"spacer","id":"download-placeholder","value":0})
+                },
                 progress(selected, "transfer-progress"),
+                label(
+                    "transfer-detail",
+                    selected
+                        .and_then(|r| r["detail"].as_str())
+                        .unwrap_or("Choose songs, then Start download."),
+                ),
                 label(
                     "completed-file",
                     &if file.is_empty() {
@@ -540,7 +569,7 @@ fn tree(
                 actions,
             ],
         );
-        node["value"] = json!(165);
+        node["value"] = json!(215);
         node
     };
     json!({"kind":"workspace","id":"downloader","children":[left,{"kind":"column","id":"results-pane","children":results},footer]})
@@ -693,7 +722,8 @@ async fn action(
                 if let Some(old) = job.take() {
                     old.task.abort();
                 }
-                *message = "Added to queue.".into();
+                state["view"] = json!("queue");
+                *message = "Download queued. Progress and any errors appear below.".into();
             }
             Err(error) => *message = error,
         }

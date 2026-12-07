@@ -92,3 +92,8 @@ buttons. Queue opens its own right pane. Restart retained the inspected source.
 Private provider inspection import bug was fixed outside Git; no private code
 or music is included in the package. Local0.1.3 remains a test candidate; public
 catalog/release remains0.1.2. Android layout has not been updated in this pass.
+
+
+## Start download feedback repair — 2026-12-06
+
+Start download moved from above the playlist to the fixed bottom actions. Starting opens the queue with per-job progress/errors; active same-source work takes precedence over a later waiting batch in the footer. Repeated identical active submissions reuse the existing job. Regression first failed on the old executable (bottom action missing); final 20 executable workflow checks and strict all-target Clippy pass. Local Windows package rebuilt and staged for the next isolated app launch; the currently running download process remains untouched, so the old UI stays until restart. No public release or private provider publication.
