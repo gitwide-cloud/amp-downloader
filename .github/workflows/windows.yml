@@ -20,6 +20,9 @@ jobs:
       - name: Verify Android name matcher with shared fixtures
         shell: pwsh
         run: python tests/verify_name_matches.py --jdk "$env:JAVA_HOME"
+      - name: Verify provider ZIP import and rollback fixtures
+        shell: pwsh
+        run: python tests/test_provider_package.py -v
       - name: Install converter for local-audio tests
         shell: pwsh
         run: choco install ffmpeg --no-progress -y
@@ -37,6 +40,9 @@ jobs:
         run: |
           $converter = (Get-Command ffmpeg.exe).Source
           python tests/verify_plugin_gui.py --exe target/release/amp-downloader.exe --converter $converter
+      - name: Verify provider import and built-in guide workflow
+        shell: pwsh
+        run: python tests/verify_provider_ui.py --exe target/release/amp-downloader.exe
       - uses: actions/upload-artifact@v4
         with:
           name: amp-downloader-windows-x64

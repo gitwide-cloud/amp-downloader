@@ -8,6 +8,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::task::JoinHandle;
+#[path = "provider_package_ui.rs"]
+mod provider_packages;
 #[path = "plugin_queue.rs"]
 mod transfers;
 static OUTPUT: std::sync::OnceLock<Mutex<std::io::Stdout>> = std::sync::OnceLock::new();
@@ -389,6 +391,9 @@ fn tree(
                     "check_providers",
                     !running,
                 ),
+            ]);
+            results.extend(provider_packages::nodes(state));
+            results.extend(vec![
                 label("converter-label", "Audio converter"),
                 input("converter", "set_converter", get(state, "converter")),
             ]);
@@ -1232,6 +1237,7 @@ pub async fn run() -> ExitCode {
     let mut queue: Option<transfers::Queue> = None;
     let mut library = crate::ownership::LibraryCheck::default();
     let mut job: Option<Job> = None;
+    let mut provider_packages = provider_packages::Manager::default();
     let mut message = "Ready. Paste a link to begin.".to_string();
     loop {
         let mut bytes = Vec::new();
@@ -1255,6 +1261,7 @@ pub async fn run() -> ExitCode {
         }
         let mut state = request["state"].clone();
         defaults(&mut state);
+        provider_packages.apply(&mut state);
         library.update(&request["context"]);
         let transfers = queue.get_or_insert_with(|| transfers::Queue::restore(&state["transfers"]));
         state["transfers"] = transfers.snapshot();
@@ -1365,7 +1372,28 @@ pub async fn run() -> ExitCode {
                     }
                 }
             }
-            action(&request, &mut state, &mut job, transfers, &mut message).await;
+            let active_transfers = transfers.snapshot().as_array().is_some_and(|rows| {
+                rows.iter().any(|row| {
+                    matches!(
+                        row["phase"].as_str(),
+                        Some("Queued" | "Downloading" | "Converting" | "Canceling")
+                    )
+                })
+            });
+            if provider_packages::Manager::handles(name) {
+                provider_packages.action(
+                    &request["action"],
+                    &mut state,
+                    !active_transfers && job.as_ref().is_none_or(|j| !j.running()),
+                );
+            } else if provider_packages.installing()
+                && !name.starts_with("view_")
+                && name != "status"
+            {
+                message = "Wait for provider installation to finish.".into();
+            } else {
+                action(&request, &mut state, &mut job, transfers, &mut message).await;
+            }
         }
         if let Some(j) = &job {
             take_listing(&mut state, j);
@@ -1397,7 +1425,18 @@ pub async fn run() -> ExitCode {
         for path in transfers.completed() {
             remember_completed(&mut state, &path);
         }
-        let running = job.as_ref().is_some_and(|j| j.running());
+        provider_packages.apply(&mut state);
+        state["provider_install_blocked"] = json!(
+            job.as_ref().is_some_and(|j| j.running())
+                || transfers
+                    .snapshot()
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|row| matches!(
+                        row["phase"].as_str(),
+                        Some("Queued" | "Downloading" | "Converting" | "Canceling")
+                    )))
+        );
+        let running = job.as_ref().is_some_and(|j| j.running()) || provider_packages.installing();
         state["inspecting"] = json!(running);
         library.apply(&mut state);
         let reply = json!({"request_id":id,"tree":tree(&state,&status,running,&library),"state":state,"calls":calls});
