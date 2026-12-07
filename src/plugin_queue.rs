@@ -230,6 +230,37 @@ impl Queue {
         drop(inner);
         super::notify();
     }
+    pub fn cancel_all(&self) {
+        let ids: Vec<_> = self
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .items
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.record.phase.as_str(),
+                    "Queued" | "Downloading" | "Converting"
+                )
+            })
+            .map(|i| i.record.id)
+            .collect();
+        for id in ids {
+            self.cancel(id);
+        }
+    }
+    pub fn remove(&self, id: u64) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.items.retain(|i| {
+            i.record.id != id
+                || matches!(
+                    i.record.phase.as_str(),
+                    "Queued" | "Downloading" | "Converting" | "Canceling"
+                )
+        });
+        drop(inner);
+        super::notify();
+    }
     pub fn clear_finished(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.items.retain(|i| {

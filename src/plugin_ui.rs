@@ -372,6 +372,12 @@ fn tree(
         }
         "queue" => {
             results.push(button(
+                "cancel-all",
+                "Cancel all downloads",
+                "cancel_all",
+                active > 0,
+            ));
+            results.push(button(
                 "clear-finished",
                 "Clear finished jobs",
                 "clear_finished",
@@ -407,7 +413,10 @@ fn tree(
                         record["files"].as_array().is_some_and(|f| !f.is_empty()),
                     ),
                 ];
-                body.push(json!({"kind":"button","id":format!("{prefix}-control"),"text":if pending{"Cancel"}else{"Queue again"},"action":{"name":if pending{"cancel_job"}else{"retry_job"},"args":{"job":id}}}));
+                body.push(json!({"kind":"button","id":format!("{prefix}-control"),"text":if pending{"Cancel download"}else{"Queue again"},"action":{"name":if pending{"cancel_job"}else{"retry_job"},"args":{"job":id}}}));
+                if !pending {
+                    body.push(json!({"kind":"button","id":format!("{prefix}-remove"),"text":"Remove from queue","action":{"name":"remove_job","args":{"job":id}}}));
+                }
                 results.push(card(&prefix, body));
             }
         }
@@ -588,6 +597,17 @@ async fn action(
         if let Some(old) = job.take() {
             old.task.abort();
         }
+    }
+    if name == "cancel_all" {
+        queue.cancel_all();
+        *message = "Downloads canceled. Completed files kept.".into();
+        return;
+    }
+    if name == "remove_job" {
+        if let Some(id) = action["args"]["job"].as_u64() {
+            queue.remove(id);
+        }
+        return;
     }
     if let Some(filter) = name.strip_prefix("filter_") {
         if ["all", "missing", "maybe", "have"].contains(&filter) {

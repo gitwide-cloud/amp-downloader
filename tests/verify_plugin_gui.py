@@ -142,6 +142,15 @@ else:print(json.dumps({{'ok':True}}))
   inspect('delay-cancel');client.request('start_download');cancelled=client.state['selected_job'];inspect('after-cancel');client.request('start_download');successor=client.state['selected_job'];client.request('cancel_job',job=cancelled)
   client.wait(lambda s:record(successor)['phase']=='Finished');assert record(cancelled)['phase']=='Canceled'
   checks.append('per-job cancellation preserves later queued work')
+  client.request('view_queue');client.request('remove_job',job=cancelled)
+  assert all(r['id']!=cancelled for r in client.state['transfers'])
+  assert record(successor)['phase']=='Finished'
+  inspect('delay-cancel-all-a');client.request('start_download');cancel_a=client.state['selected_job']
+  inspect('delay-cancel-all-b');client.request('start_download');cancel_b=client.state['selected_job']
+  client.request('cancel_all');client.wait(lambda s:all(record(i)['phase']=='Canceled' for i in (cancel_a,cancel_b)))
+  assert all(Path(r['files'][0]).is_file() for r in client.state['transfers'] if r['files'])
+  checks.append('remove stopped batch and cancel all preserve completed files and other history')
+
   client.request('view_downloader');client.request('set_urls','https://gui.invalid/unsupported');client.request('inspect_source');reply=client.wait(lambda s:not s['inspecting'])
   assert 'Inspection unavailable' in next(n for n in nodes(reply['tree']) if n['id']=='status')['text']
   assert verbs.read_text().splitlines().count('list')==0
