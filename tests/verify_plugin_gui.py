@@ -78,6 +78,17 @@ else:print(json.dumps({{'ok':True}}))
   assert next(n for n in nodes(reply['tree']) if n['id']=='download')['text']=='Start download'
   assert any(n['id']=='download' for n in nodes(next(n for n in nodes(reply['tree']) if n['id']=='result-actions'))), 'Start download must stay in the fixed bottom action bar'
   checks.append('inspection pushes a song card with artwork, metadata and source quality without audio fetching')
+  # Interrupted history must reserve actual bytes, not imaginary future files.
+  history_client=Client(dict(client.state))
+  try:
+   template={'id':1,'spec':{'title':'Old batch','source':'https://gui.invalid/old','urls':['https://gui.invalid/'+('x'*80)+str(i) for i in range(148)],'local':None,'out':str(root/('folder'*15)),'providers':str(providers),'converter':str(a.converter),'format':'MP3','bitrate':'192'},'phase':'Interrupted','done':0,'total':148,'failed':0,'detail':'App closed','files':[]}
+   history_client.state['transfers']=[dict(template,id=i+1) for i in range(4)]
+   history_client.state['playlist']=[{'url':'https://gui.invalid/'+('good'*20)+str(i),'title':str(i),'selected':True,'available':True} for i in range(148)]
+   reply,_=history_client.request('start_download')
+   assert history_client.state['view']=='queue', 'interrupted history must not block a new batch'
+   assert len(history_client.state['transfers'])==5
+  finally:history_client.close()
+  checks.append('four interrupted large batches do not reserve nonexistent future files or block Start')
   client.request('clear_url');assert client.state['urls']=='' and client.state['inspection'] is None and client.state['playlist']==[]
   checks.append('Clear removes URL and stale result without starting a job')
   def inspect(url):

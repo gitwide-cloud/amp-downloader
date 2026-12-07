@@ -545,6 +545,7 @@ fn tree(
                 } else {
                     json!({"kind":"spacer","id":"download-placeholder","value":0})
                 },
+                label("download-feedback", status),
                 progress(selected, "transfer-progress"),
                 label(
                     "transfer-detail",
@@ -569,7 +570,7 @@ fn tree(
                 actions,
             ],
         );
-        node["value"] = json!(215);
+        node["value"] = json!(240);
         node
     };
     json!({"kind":"workspace","id":"downloader","children":[left,{"kind":"column","id":"results-pane","children":results},footer]})

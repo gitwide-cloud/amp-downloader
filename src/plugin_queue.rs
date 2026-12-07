@@ -151,7 +151,18 @@ impl Queue {
         let used = inner
             .items
             .iter()
-            .map(|i| budget(&i.record.spec))
+            .map(|i| {
+                if matches!(
+                    i.record.phase.as_str(),
+                    "Queued" | "Downloading" | "Converting" | "Canceling"
+                ) {
+                    budget(&i.record.spec)
+                } else {
+                    // Finished/interrupted jobs cannot create more output paths.
+                    // Reserve their actual retained data, not a hypothetical full batch.
+                    serde_json::to_vec(&i.record).map_or(usize::MAX / 2, |v| v.len())
+                }
+            })
             .sum::<usize>();
         if used.saturating_add(budget(&spec)) > 250_000 {
             return Err("Queue history is full. Clear finished jobs first.".into());
