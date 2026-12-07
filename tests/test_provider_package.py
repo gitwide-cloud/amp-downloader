@@ -27,7 +27,7 @@ class ProviderPackages(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.providers = self.root / 'providers'
         self.archive = self.root / 'package.zip'
 
@@ -137,14 +137,17 @@ class ProviderPackages(unittest.TestCase):
             (self.providers / name / 'provider.json').write_text(metadata(name))
             (self.providers / name / 'main.py').write_text('old-' + name)
         rename = os.rename
+        failures = []
         def fail_second(source, target):
             source, target = Path(source), Path(target)
             if source.name == 'two' and source.parent.name.startswith('.amp-provider-import-') and target.parent == self.providers:
+                failures.append(target)
                 raise OSError('fixture publication failure')
             return rename(source, target)
         with patch.object(package.os, 'rename', side_effect=fail_second):
             with self.assertRaisesRegex(OSError, 'publication failure'):
                 self.install(report, True)
+        self.assertEqual(failures, [self.providers / 'two'])
         for name in ['one', 'two']:
             self.assertEqual((self.providers / name / 'main.py').read_text(), 'old-' + name)
 
