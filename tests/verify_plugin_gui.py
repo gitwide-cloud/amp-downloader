@@ -124,9 +124,34 @@ else:print(json.dumps({{'ok':True}}))
   assert len(reply['calls'])==1 and reply['calls'][0]['method']=='library_add_references' and len(reply['calls'][0]['paths'])==2
   reply,_=client.request('send_lab',job=batch);assert len(reply['calls'])==1 and reply['calls'][0]['method']=='lab_open' and Path(reply['calls'][0]['path']).is_file()
   checks.append('granted Library handoff references the full batch; Lab opens a completed original path')
+  chosen_file=record(batch)['files'][0]
+  client.request('check_completed_file',True,file=chosen_file);client.request()
+  assert chosen_file in client.state['completed_checks']
+  reply,_=client.request('send_library',job=batch,selected_only=True)
+  assert reply['calls'][0]['paths']==[chosen_file], 'selected handoff must not import the whole batch'
+  reply,_=client.request('send_lab',job=batch,selected_only=True)
+  assert reply['calls'][0]['path']==chosen_file
+  client.request('check_completed_file',False,file=chosen_file)
+  reply,_=client.request('send_library',job=batch,selected_only=True);assert not reply['calls']
+  client.request('view_history');reply,_=client.request()
+  assert any(n['id']=='history-file-0' and n['kind']=='toggle' for n in nodes(reply['tree']))
+  checks.append('completed files have persistent checkboxes and selected-only Library/Lab handoffs')
+
   inspect('fail');client.request('start_download');failed=client.state['selected_job'];inspect('good-after-failure');client.request('start_download');good=client.state['selected_job']
   client.wait(lambda s:record(good)['phase']=='Finished');assert record(failed)['phase']=='Failed'
   checks.append('failed jobs remain visible without aborting later queued work')
+  inspect('playlist');client.state['playlist'][1]['url']='https://gui.invalid/fail';client.request('select_all');client.request('start_download');partial=client.state['selected_job']
+  reply=client.wait(lambda s:record(partial)['phase']=='Failed')
+  assert record(partial)['failed']==1 and len(record(partial)['files'])==1
+  assert next(n for n in nodes(reply['tree']) if n['id']==f'job-{partial}-errors')['kind']=='details'
+  detail=next(n for n in nodes(reply['tree']) if n['id']==f'job-{partial}-detail')['text']
+  assert '1 files ready' in detail and 'Fixture transfer failed' not in detail
+  assert next(n for n in nodes(reply['tree']) if n['id']==f'job-{partial}-progress-label')['text'].startswith('Completed with errors')
+  client.request('select_completed_files',job=partial,all=True)
+  reply,_=client.request('send_library',job=partial,selected_only=True)
+  assert reply['calls'][0]['paths']==record(partial)['files']
+  checks.append('partial success shows usable files with a concise summary and collapsed diagnostics')
+
   original_hash=hashlib.sha256(audio.read_bytes()).hexdigest();client.request('set_local',str(audio));client.request('view_converter')
   for rate in ('128','192','256','320'):
    client.request('set_bitrate',rate);client.request('convert_local');identity=client.state['selected_job'];client.wait(lambda s:record(identity)['phase']=='Finished')

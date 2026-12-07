@@ -27,6 +27,12 @@ pub struct Spec {
     pub bitrate: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
+pub struct Failure {
+    pub song: usize,
+    pub url: String,
+    pub message: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Record {
     pub id: u64,
     pub spec: Spec,
@@ -36,6 +42,8 @@ pub struct Record {
     pub failed: usize,
     pub detail: String,
     pub files: Vec<PathBuf>,
+    #[serde(default)]
+    pub failures: Vec<Failure>,
 }
 struct Control {
     cancelled: AtomicBool,
@@ -184,6 +192,7 @@ impl Queue {
                 failed: 0,
                 detail: "Waiting to start".into(),
                 files: Vec::new(),
+                failures: Vec::new(),
             },
             control: Arc::new(Control {
                 cancelled: AtomicBool::new(false),
@@ -406,6 +415,16 @@ impl Queue {
                 r.failed += failed;
                 r.files = completed.lock().map(|f| f.clone()).unwrap_or_default();
                 if failed > 0 {
+                    let message = errors
+                        .lock()
+                        .ok()
+                        .and_then(|rows| rows.last().cloned())
+                        .unwrap_or_else(|| "Download could not complete".into());
+                    r.failures.push(Failure {
+                        song: index + 1,
+                        url: url.clone(),
+                        message: message.chars().take(600).collect(),
+                    });
                     r.detail = errors
                         .lock()
                         .map(|e| e.join("; ").chars().take(2000).collect())

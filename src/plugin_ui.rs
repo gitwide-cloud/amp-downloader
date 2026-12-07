@@ -193,7 +193,11 @@ fn progress(record: Option<&Value>, id: &str) -> Value {
         .map(|r| {
             format!(
                 "{} · {} / {} songs",
-                r["phase"].as_str().unwrap_or("Ready"),
+                if r["phase"] == "Failed" && r["files"].as_array().is_some_and(|f| !f.is_empty()) {
+                    "Completed with errors"
+                } else {
+                    r["phase"].as_str().unwrap_or("Ready")
+                },
                 r["done"],
                 r["total"]
             )
@@ -208,6 +212,53 @@ fn file_actions(prefix: &str, job: Option<u64>, has_file: bool) -> Value {
         icon(&format!("{prefix}-library"),"Library","library","send_library",args.clone(),true,has_file),
         icon(&format!("{prefix}-lab"),"Send to Lab","lab","send_lab",args,true,has_file)
     ]})
+}
+fn completed_choices(state: &Value, prefix: &str, job: Option<u64>, files: &[Value]) -> Value {
+    let checked = state["completed_checks"].as_array();
+    let is_checked = |file: &Value| checked.is_some_and(|rows| rows.contains(file));
+    let count = files.iter().filter(|f| is_checked(f)).count();
+    let mut args = job
+        .map(|id| json!({"job":id}))
+        .unwrap_or(json!({"history":true}));
+    args["selected_only"] = json!(true);
+    let mut children = vec![
+        label(
+            &format!("{prefix}-count"),
+            &format!("{} downloaded files · {count} selected", files.len()),
+        ),
+        label(
+            &format!("{prefix}-names-note"),
+            "File names shown below. Song details may still need metadata review.",
+        ),
+        json!({"kind":"row","id":format!("{prefix}-select-actions"),"children":[
+            {"kind":"button","id":format!("{prefix}-select-all"),"text":"Select all files","action":{"name":"select_completed_files","args":{"job":job,"all":true}}},
+            {"kind":"button","id":format!("{prefix}-select-none"),"text":"Clear selection","action":{"name":"select_completed_files","args":{"job":job,"all":false}}}]}),
+    ];
+    let page = (state["completed_page"].as_u64().unwrap_or(0) as usize)
+        .min(files.len().saturating_sub(1) / 50);
+    children.push(json!({"kind":"row","id":format!("{prefix}-pages"),"children":[
+        {"kind":"button","id":format!("{prefix}-previous"),"text":"Previous files","action":if page>0 {json!({"name":"completed_page","args":{"page":page-1}})}else{Value::Null}},
+        {"kind":"button","id":format!("{prefix}-next"),"text":"Next files","action":if (page+1)*50<files.len() {json!({"name":"completed_page","args":{"page":page+1}})}else{Value::Null}}
+    ]}));
+    for (index, file) in files.iter().enumerate().skip(page * 50).take(50) {
+        let path = file.as_str().unwrap_or("");
+        let filename = std::path::Path::new(path)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        children.push(json!({"kind":"toggle","id":format!("{prefix}-file-{index}"),"text":filename,"value":is_checked(file),"action":{"name":"check_completed_file","args":{"file":path}}}));
+    }
+    children.push(json!({"kind":"row","id":format!("{prefix}-selected-actions"),"children":[
+        icon(&format!("{prefix}-folder"),"Open output folder","folder","open_folder",args.clone(),false,true),
+        icon(&format!("{prefix}-library"),"Send selected to Library","library","send_library",args.clone(),true,count>0),
+        icon(&format!("{prefix}-lab"),"Send selected to Lab","lab","send_lab",args,true,count==1)]}));
+    if count > 1 {
+        children.push(label(
+            &format!("{prefix}-lab-hint"),
+            "Select one file to open in Lab.",
+        ));
+    }
+    card(&format!("{prefix}-completed"), children)
 }
 fn preview_row(index: usize, item: &Value, library: &crate::ownership::LibraryCheck) -> Vec<Value> {
     let mut body = Vec::new();
@@ -350,19 +401,8 @@ fn tree(
             results.push(card("conversion-options", body));
         }
         "history" => {
-            for (index, file) in state["history"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                let path = file.as_str().unwrap_or("");
-                let name = std::path::Path::new(path)
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy();
-                results.push(json!({"kind":"button","id":format!("history-{index}"),"text":name,"action":{"name":"select_completed","args":{"index":index}}}));
-            }
+            let files = state["history"].as_array().cloned().unwrap_or_default();
+            results.push(completed_choices(state, "history", None, &files));
             if state["history"].as_array().is_none_or(Vec::is_empty) {
                 results.push(label(
                     "empty-history",
@@ -400,19 +440,70 @@ fn tree(
                     json!({"kind":"heading","id":format!("{prefix}-title"),"text":record["spec"]["title"]}),
                     label(
                         &format!("{prefix}-detail"),
-                        record["detail"].as_str().unwrap_or(""),
+                        &if pending {
+                            record["detail"].as_str().unwrap_or("").to_owned()
+                        } else {
+                            format!(
+                                "{} files ready · {} could not be downloaded",
+                                record["files"].as_array().map_or(0, Vec::len),
+                                record["failed"].as_u64().unwrap_or(0)
+                            )
+                        },
                     ),
                     label(
                         &format!("{prefix}-out"),
                         record["spec"]["out"].as_str().unwrap_or(""),
                     ),
                     progress(Some(record), &format!("{prefix}-progress")),
-                    file_actions(
-                        &prefix,
-                        Some(id),
-                        record["files"].as_array().is_some_and(|f| !f.is_empty()),
-                    ),
                 ];
+                let expanded = state["selected_job"].as_u64() == Some(id);
+                if expanded && !pending && record["failed"].as_u64().unwrap_or(0) > 0 {
+                    let mut failures = Vec::new();
+                    for (n, failure) in record["failures"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                        .take(50)
+                    {
+                        let title = state["playlist"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|r| r["url"] == failure["url"])
+                            .and_then(|r| r["title"].as_str())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("Song {}", failure["song"]));
+                        failures.push(label(
+                            &format!("{prefix}-failure-{n}"),
+                            &format!("{title}: could not download"),
+                        ));
+                        failures.push(json!({"kind":"details","id":format!("{prefix}-failure-detail-{n}"),"text":"Technical details","children":[label(&format!("{prefix}-failure-url-{n}"),failure["url"].as_str().unwrap_or("")),label(&format!("{prefix}-failure-message-{n}"),failure["message"].as_str().unwrap_or(""))]}));
+                    }
+                    if failures.is_empty() {
+                        failures.push(label(
+                            &format!("{prefix}-error-log"),
+                            record["detail"].as_str().unwrap_or(""),
+                        ));
+                    }
+                    body.push(json!({"kind":"details","id":format!("{prefix}-errors"),"text":"Download problems — details","children":failures}));
+                }
+                if let Some(files) = record["files"].as_array().filter(|f| !f.is_empty()) {
+                    if expanded {
+                        body.push(completed_choices(state, &prefix, Some(id), files));
+                    } else {
+                        body.push(icon(
+                            &format!("{prefix}-folder"),
+                            "Open output folder",
+                            "folder",
+                            "open_folder",
+                            json!({"job":id}),
+                            false,
+                            true,
+                        ));
+                        body.push(json!({"kind":"button","id":format!("{prefix}-show-files"),"text":"Select downloaded files…","action":{"name":"show_completed_job","args":{"job":id}}}));
+                    }
+                }
                 body.push(json!({"kind":"button","id":format!("{prefix}-control"),"text":if pending{"Cancel download"}else{"Queue again"},"action":{"name":if pending{"cancel_job"}else{"retry_job"},"args":{"job":id}}}));
                 if !pending {
                     body.push(json!({"kind":"button","id":format!("{prefix}-remove"),"text":"Remove from queue","action":{"name":"remove_job","args":{"job":id}}}));
@@ -530,7 +621,7 @@ fn tree(
     if view == "history" && !file.is_empty() {
         actions["children"][0]["action"]["args"]["file"] = json!(file);
     }
-    let footer = if matches!(view, "queue" | "settings") {
+    let footer = if matches!(view, "queue" | "settings" | "history") {
         json!({"kind":"spacer","id":"result-actions","value":0})
     } else {
         let mut node = card(
@@ -597,6 +688,55 @@ async fn action(
         if let Some(old) = job.take() {
             old.task.abort();
         }
+    }
+    if name == "completed_page" {
+        state["completed_page"] = json!(action["args"]["page"].as_u64().unwrap_or(0));
+        return;
+    }
+    if name == "show_completed_job" {
+        state["selected_job"] = action["args"]["job"].clone();
+        state["completed_page"] = json!(0);
+        return;
+    }
+    if name == "check_completed_file" || name == "select_completed_files" {
+        if !state["completed_checks"].is_array() {
+            state["completed_checks"] = json!([]);
+        }
+        let mut checks = state["completed_checks"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if name == "check_completed_file" {
+            let file = &action["args"]["args"]["file"];
+            if file.is_string() {
+                checks.retain(|f| f != file);
+                if action["args"]["value"] == true {
+                    checks.push(file.clone());
+                }
+            }
+        } else {
+            let records = queue.snapshot();
+            let files = action["args"]["job"]
+                .as_u64()
+                .and_then(|id| {
+                    records
+                        .as_array()?
+                        .iter()
+                        .find(|r| r["id"].as_u64() == Some(id))
+                })
+                .and_then(|r| r["files"].as_array())
+                .or_else(|| state["history"].as_array());
+            if let Some(files) = files {
+                for file in files {
+                    checks.retain(|f| f != file);
+                    if action["args"]["all"] == true {
+                        checks.push(file.clone());
+                    }
+                }
+            }
+        }
+        state["completed_checks"] = json!(checks);
+        return;
     }
     if name == "cancel_all" {
         queue.cancel_all();
@@ -1156,7 +1296,7 @@ pub async fn run() -> ExitCode {
                         .as_array()
                         .and_then(|a| a.iter().find(|r| r["id"].as_u64() == Some(id)))
                 });
-                let files = selected
+                let mut files = selected
                     .and_then(|r| r["files"].as_array())
                     .map(|a| {
                         a.iter()
@@ -1165,11 +1305,34 @@ pub async fn run() -> ExitCode {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_else(|| vec![PathBuf::from(get(&state, "completed_file"))]);
+                if request["action"]["args"]["history"] == true {
+                    files = state["history"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(PathBuf::from)
+                        .collect();
+                }
+                if request["action"]["args"]["selected_only"] == true {
+                    files.retain(|file| {
+                        state["completed_checks"]
+                            .as_array()
+                            .is_some_and(|rows| rows.iter().any(|p| p.as_str() == file.to_str()))
+                    });
+                }
                 if !granted {
                     message="This action needs the compatible AMP Verse host update and its permission grant.".into();
                 } else if files.is_empty() || files.iter().any(|p| !p.is_file()) {
                     message = "No completed file is available for this job.".into();
-                } else if name == "send_library" && selected.is_some() {
+                } else if name == "send_lab"
+                    && request["action"]["args"]["selected_only"] == true
+                    && files.len() != 1
+                {
+                    message = "Select one downloaded file to open in Lab.".into();
+                } else if name == "send_library"
+                    && (selected.is_some() || request["action"]["args"]["history"] == true)
+                {
                     calls.push(json!({"method":"library_add_references","paths":files}));
                 } else {
                     let selected_path = PathBuf::from(get(&state, "completed_file"));
