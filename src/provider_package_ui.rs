@@ -202,7 +202,7 @@ impl Manager {
             return;
         };
         state["provider_package"]["busy"] = json!(false);
-        if pending.operation != Operation::Guide
+        if matches!(pending.operation, Operation::Browse | Operation::Review)
             && (pending.root != get(state, "providers")
                 || pending.archive != get(state, "provider_zip"))
         {
@@ -234,9 +234,13 @@ impl Manager {
             }
             Ok(value) if value["kind"] == "installed" => {
                 state["provider_package"]["preview"] = Value::Null;
+                state["provider_package"]["last_install"] = value["report"].clone();
                 state["provider_package"]["status"] = json!(format!(
-                    "Installed {} provider(s). Click Check providers to test them.{}",
+                    "Installed {} provider(s) in {}. Click Check providers to test them.{}",
                     value["report"]["installed"].as_array().map_or(0, Vec::len),
+                    value["report"]["folder"]
+                        .as_str()
+                        .unwrap_or("the selected folder"),
                     value["report"]["backup"]
                         .as_str()
                         .map(|p| format!(" Previous versions: {p}"))
@@ -251,6 +255,9 @@ impl Manager {
     pub(super) fn action(&mut self, action: &Value, state: &mut Value, install_allowed: bool) {
         let name = action["name"].as_str().unwrap_or("");
         if name == "provider_package_set_archive" {
+            if self.installing() {
+                return;
+            }
             if let Some(path) = action["args"]["value"]
                 .as_str()
                 .filter(|s| s.len() <= 16384)
@@ -299,6 +306,11 @@ impl Manager {
         let overwrite = action["args"]["overwrite"] == true;
         let replace = name == "provider_package_replace";
         state["provider_package"]["busy"] = json!(true);
+        state["provider_package"]["operation"] = json!(if operation == Operation::Install {
+            "install"
+        } else {
+            "other"
+        });
         state["provider_package"]["status"] = json!(if operation == Operation::Install {
             "Installing provider package…"
         } else if operation == Operation::Guide {
@@ -344,6 +356,7 @@ impl Manager {
 
 pub(super) fn nodes(state: &Value) -> Vec<Value> {
     let busy = state["provider_package"]["busy"] == true;
+    let installing = busy && state["provider_package"]["operation"] == "install";
     let mut nodes = vec![
         button(
             "provider-package-import",
@@ -363,11 +376,15 @@ pub(super) fn nodes(state: &Value) -> Vec<Value> {
                 .as_str()
                 .unwrap_or("Add a provider ZIP, or save the guide to build your own."),
         ),
-        input(
-            "provider-package-path",
-            "provider_package_set_archive",
-            get(state, "provider_zip"),
-        ),
+        if installing {
+            label("provider-package-path", get(state, "provider_zip"))
+        } else {
+            input(
+                "provider-package-path",
+                "provider_package_set_archive",
+                get(state, "provider_zip"),
+            )
+        },
         button(
             "provider-package-review",
             "Review ZIP",

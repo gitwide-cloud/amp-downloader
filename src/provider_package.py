@@ -124,7 +124,9 @@ def inspect_archive(file):
             info = lookup[('provider.json',)]
             if info.file_size > 65536:
                 raise ValueError('provider.json exceeds 64 KiB')
-            data = manifest(archive.read(info))
+            with archive.open(info) as source:
+                raw = source.read(65537)
+            data = manifest(raw)
             name = data['name']
             if name.casefold() in names:
                 raise ValueError('ZIP contains more than one provider with the same name')

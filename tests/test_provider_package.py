@@ -4,12 +4,15 @@ import json
 import os
 from pathlib import Path
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from unittest.mock import patch
 import zipfile
+import zlib
 
 SPEC = importlib.util.spec_from_file_location('provider_package', Path(__file__).resolve().parents[1] / 'src/provider_package.py')
 package = importlib.util.module_from_spec(SPEC)
@@ -226,6 +229,30 @@ class ProviderPackages(unittest.TestCase):
                 data[field] = value
                 with self.assertRaises(ValueError):
                     self.zip([('provider.json', json.dumps(data)), ('main.py', 'pass')])
+
+    def test_forged_manifest_size_does_not_force_unbounded_decompression(self):
+        payload = metadata().encode()
+        payload += b' ' * (16 * 1024 * 1024 - len(payload))
+        with zipfile.ZipFile(self.archive, 'w', zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr('provider.json', payload)
+            archive.writestr('main.py', 'pass')
+            offset = archive.getinfo('provider.json').header_offset
+            directory = archive.start_dir
+        blob = bytearray(self.archive.read_bytes())
+        crc = zlib.crc32(payload[:65536])
+        for at in [offset + 14, directory + 16]:
+            struct.pack_into('<I', blob, at, crc)
+        for at in [offset + 22, directory + 24]:
+            struct.pack_into('<I', blob, at, 65536)
+        self.archive.write_bytes(blob)
+        tracemalloc.start()
+        try:
+            report = package.inspect_archive(self.archive)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(report['providers'][0]['name'], 'sample')
+        self.assertLess(peak, 4 * 1024 * 1024, f'manifest expanded in memory: {peak} bytes')
 
     def test_crc_failure_preserves_existing_installation(self):
         self.install(self.normal(program='old'))

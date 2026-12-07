@@ -153,10 +153,16 @@ print(json.dumps(out))
         client.request('provider_package_review')
         client.wait(lambda: bool(client.state['provider_package'].get('preview')))
         assert client.request('provider_package_install') < 2
+        # A delayed/stale host state must not hide a real installation outcome.
+        client.state['provider_zip'] = str(root / 'changed-while-installing.zip')
         client.wait(lambda: client.status().startswith('Installed 1 provider'))
+        assert client.state['provider_package']['last_install']['installed'] == ['fixture']
+        assert client.state['provider_package']['last_install']['folder'] == str(providers.resolve())
         assert not marker.exists(), 'import must not execute provider scripts'
         installed = providers / 'fixture/main.py'
         first = installed.read_bytes()
+
+        client.request('provider_package_set_archive', str(archive))
 
         client.request('provider_package_review')
         client.wait(lambda: bool(client.state['provider_package']['preview']))
