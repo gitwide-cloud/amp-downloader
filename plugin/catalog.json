@@ -2,12 +2,12 @@
   {
     "id": "amp-downloader",
     "name": "AMP Downloader",
-    "version": "0.1.3",
+    "version": "0.1.4",
     "platform": "windows-x86_64",
     "host_api": 2,
-    "url": "https://github.com/gitwide-cloud/amp-downloader/releases/download/v0.1.3/amp-downloader-windows-x64.ampplugin",
-    "sha256": "7139740324a45237e0e91322eed32ec8095f1fa50af4d9d65d766c6771fc3851",
-    "size": 12081434,
-    "release_notes": "Version 0.1.3: selected-download ownership previews, new or existing playlist handoffs, and host theme integration. Requires AMP Verse RC36 host API 2. Includes the generic direct-audio provider only. Windows format, Clippy, tests and fixtures passed. Physical Android handoff and Android distribution remain open."
+    "url": "https://github.com/gitwide-cloud/amp-downloader/releases/download/v0.1.4/amp-downloader-windows-x64.ampplugin",
+    "sha256": "bc5a7c0473a05f5b299c712541bdaf8324ab3e11b9c821d6dd60f6ec62068299",
+    "size": 12134472,
+    "release_notes": "Version 0.1.4: import third-party provider ZIPs with review and update safeguards; export the embedded Save provider guide. Windows package checks passed, including runtime rebinding and stale-destination/backup protection. Requires AMP Verse host API 2. Android distribution remains open."
   }
 ]
