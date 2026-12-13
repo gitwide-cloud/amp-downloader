@@ -1,0 +1,63 @@
+name: Android Downloader verification
+on:
+  push:
+    paths: ['android-plugin/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android-plugin/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-downloader-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platforms;android-35 build-tools;35.0.0
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.11.1'
+      - name: Build unsigned release and check Android application
+        run: |
+          test -z "$AMP_ANDROID_KEYSTORE"
+          gradle -p android-plugin :app:assembleRelease :app:lintRelease :app:assembleDebug
+          python3 - <<'PY'
+          import json,os,pathlib,re,subprocess,zipfile
+          root=pathlib.Path('build/android-app/outputs/apk/release')
+          metadata=json.loads((root/'output-metadata.json').read_text())
+          assert len(metadata['elements'])==1
+          apk=root/metadata['elements'][0]['outputFile']
+          assert metadata['applicationId']=='cloud.gitwide.ampverse.downloader'
+          assert metadata['elements'][0]['versionCode']==4
+          assert metadata['elements'][0]['versionName']=='0.1.4'
+          with zipfile.ZipFile(apk) as archive:
+              assert {name.split('/')[1] for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')}=={'arm64-v8a'}
+          tools=pathlib.Path(os.environ['ANDROID_HOME'])/'build-tools/35.0.0'
+          verify=subprocess.run([str(tools/'apksigner'),'verify',str(apk)],capture_output=True,text=True)
+          assert verify.returncode!=0 and 'DOES NOT VERIFY' in verify.stdout+verify.stderr, 'Release must await owner signing'
+          badging=subprocess.check_output([str(tools/'aapt'),'dump','badging',str(apk)],text=True)
+          assert re.search(r"package: name='cloud.gitwide.ampverse.downloader' versionCode='4' versionName='0.1.4'",badging)
+          manifest=subprocess.check_output([str(tools/'aapt'),'dump','xmltree',str(apk),'AndroidManifest.xml'],text=True)
+          for key,value in [('api',1),('minCore',92)]:
+              match=re.search(r'"amp\.'+key+r'"[^\n]*\n\s+A: android:value[^\n]*\(type 0x10\)0x([0-9a-fA-F]+)',manifest)
+              assert match and int(match[1],16)==value, 'Invalid packaged companion '+key
+          assert re.search(r'"amp\.module"[^\n]*\n\s+A: android:value[^\n]*="downloader"',manifest)
+          print('Verified unsigned Android Downloader 0.1.4 (4), exact arm64 ABI and companion interface')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-downloader-unsigned
+          path: |
+            build/android-app/outputs/apk/release/
+            build/android-app/outputs/apk/debug/
+            build/android-app/reports/
+          if-no-files-found: error
