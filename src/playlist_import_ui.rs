@@ -40,7 +40,11 @@ pub fn handoff(state: &Value, context: &Value, grants: &Value) -> Result<Value, 
         if title.is_empty() || title.len() > 2000 || artist.len() > 1000 {
             return Err("A playlist row has missing or oversized song details.".into());
         }
-        tracks.push(json!({"title":title,"artist":artist}));
+        let version = row["version"].as_str().unwrap_or("");
+        if version.len() > 1000 {
+            return Err("Song version details are too long.".into());
+        }
+        tracks.push(json!({"title":title,"artist":artist,"version":version}));
     }
     let name = state["inspection"]["title"]
         .as_str()
@@ -114,6 +118,18 @@ pub fn remember(state: &mut Value) -> Result<(), String> {
             "Saved To find lists are full. Remove a finished list before importing another.".into(),
         );
     }
+    let mut candidate = state.clone();
+    candidate["wanted_playlists"] = proposed.clone();
+    if serde_json::to_vec(&candidate)
+        .map_err(|e| e.to_string())?
+        .len()
+        > 600_000
+    {
+        return Err(
+            "Downloader history is full. Remove a saved To find list before importing another."
+                .into(),
+        );
+    }
     state["wanted_playlists"] = proposed;
     Ok(())
 }
@@ -122,6 +138,14 @@ pub fn wanted_nodes(state: &Value) -> Vec<Value> {
     let mut out = vec![
         json!({"kind":"label","id":"wanted-help","text":"Missing songs from requested playlist imports. Copy one song to search for it, or use its source link in Downloader. Library ownership is checked again when Library changes."}),
     ];
+    for (list, l) in state["wanted_playlists"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        out.push(json!({"kind":"button","id":format!("wanted-remove-list-{list}"),"text":format!("Remove To find list: {}",l["name"].as_str().unwrap_or("Imported playlist")),"action":{"name":"wanted_remove_list","args":{"list":list}}}));
+    }
     let page = state["wanted_page"].as_u64().unwrap_or(0) as usize;
     let rows: Vec<_> = state["wanted_playlists"]
         .as_array()
@@ -167,6 +191,16 @@ pub fn wanted_nodes(state: &Value) -> Vec<Value> {
 }
 
 pub fn action(state: &mut Value, name: &str, args: &Value) -> bool {
+    if name == "wanted_remove_list" {
+        if let Some(index) = args["list"].as_u64().and_then(|v| usize::try_from(v).ok()) {
+            if let Some(lists) = state["wanted_playlists"].as_array_mut() {
+                if index < lists.len() {
+                    lists.remove(index);
+                }
+            }
+        }
+        return true;
+    }
     if name == "wanted_page" {
         state["wanted_page"] = json!(args["page"].as_u64().unwrap_or(0));
         return true;
@@ -226,5 +260,21 @@ mod wanted_tests {
         assert_eq!(state["urls"], "https://fixture.invalid/song");
         assert_eq!(state["view"], "downloader");
         assert!(state["inspection"].is_null());
+    }
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::*;
+    #[test]
+    fn removing_a_saved_list_reclaims_storage() {
+        let mut state = json!({"urls":"https://fixture.invalid/list","inspection":{"title":"List"},"playlist":[{"title":"Song","version":"Clean","artist":"Artist"}]});
+        remember(&mut state).unwrap();
+        let bytes = serde_json::to_vec(&state).unwrap().len();
+        action(&mut state, "wanted_remove_list", &json!({"list":0}));
+        assert!(state["wanted_playlists"].as_array().unwrap().is_empty());
+        assert!(serde_json::to_vec(&state).unwrap().len() < bytes);
+        remember(&mut state).unwrap();
+        assert_eq!(state["wanted_playlists"][0]["rows"][0]["version"], "Clean");
     }
 }
