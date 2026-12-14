@@ -362,9 +362,30 @@ fn tree(
                 .filter(belongs)
         })
         .or_else(|| records.iter().rev().find(|r| belongs(r)));
+    let entry = json!({"kind":"input_actions","id":"url-entry","children":[input("urls","set_urls",get(state,"urls")),icon("clear-url","Clear URL","close","clear_url",json!({}),false,true),icon("confirm-url",if view=="importer" {"Read playlist"}else{"Inspect URL"},"check","inspect_source",json!({}),false,true)]});
+    let mut downloader = vec![feature_button(
+        "download-card",
+        "Downloader",
+        "view_downloader",
+        !matches!(
+            view,
+            "importer" | "wanted" | "converter" | "queue" | "history" | "settings"
+        ),
+    )];
+    let mut importer = vec![feature_button(
+        "playlist-import-card",
+        "Playlist importer",
+        "view_importer",
+        view == "importer",
+    )];
+    if view == "importer" {
+        importer.push(entry);
+    } else {
+        downloader.push(entry);
+    }
     let left = json!({"kind":"column","id":"feature-cards","children":[
-        card("download-feature",vec![feature_button("download-card","Downloader","view_downloader",!matches!(view,"importer"|"wanted"|"converter"|"queue"|"history"|"settings")),json!({"kind":"input_actions","id":"url-entry","children":[input("urls","set_urls",get(state,"urls")),icon("clear-url","Clear URL","close","clear_url",json!({}),false,true),icon("confirm-url","Inspect URL","check","inspect_source",json!({}),false,true)]})]),
-        card("playlist-import-feature",vec![feature_button("playlist-import-card","Playlist importer","view_importer",view=="importer")]),
+        card("download-feature",downloader),
+        card("playlist-import-feature",importer),
         card("wanted-feature",vec![feature_button("wanted-card","To find","view_wanted",view=="wanted")]),
         card("convert-feature",vec![feature_button("converter-card","Converter","view_converter",view=="converter"),button("browse-local","Choose local file…","browse_local",!running)]),
         card("queue-feature",vec![feature_button("queue-card","Queue","view_queue",view=="queue"),label("queue-summary",&format!("{active} queued / active · {done} finished"))]),
@@ -791,7 +812,9 @@ async fn action(
         state["urls"] = json!("");
         state["playlist"] = json!([]);
         state["inspection"] = Value::Null;
-        state["view"] = json!("downloader");
+        if state["view"] != "importer" {
+            state["view"] = json!("downloader");
+        }
         if job.as_ref().is_some_and(|j| j.listing.is_some()) {
             if let Some(old) = job.take() {
                 old.task.abort();
@@ -1439,7 +1462,14 @@ pub async fn run() -> ExitCode {
         if let Some(j) = &job {
             take_listing(&mut state, j);
         }
-        let status = if state["preview_changed"] == true
+        let status = if request["type"] == "action"
+            && (request["action"]["name"] == "import_playlist_library"
+                || request["action"]["name"]
+                    .as_str()
+                    .is_some_and(|n| n.starts_with("wanted_")))
+        {
+            message.clone()
+        } else if state["preview_changed"] == true
             && job.as_ref().is_some_and(|j| j.listing.is_some())
         {
             "Link changed. Preview the current link before choosing songs.".into()
