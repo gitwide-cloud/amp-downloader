@@ -18,6 +18,7 @@ class Client:
   self.sequence+=1
   request={'request_id':self.sequence,'host_api':2,'deadline_ms':5000,'type':'action' if name else 'render','state':self.state,'context':self.context,'grants':self.grants,'viewport':{'w':1000,'h':700}}
   if name:
+   request.pop('grants',None) # Real host actions carry context/state, never grants.
    if value is not None:args={'args':args,'value':value}
    request['action']={'name':name,'args':args}
   started=time.monotonic();self.proc.stdin.write(json.dumps(request)+'\n');self.proc.stdin.flush();reply=self.replies.get(timeout=5)
@@ -116,14 +117,20 @@ else:print(json.dumps({{'ok':True}}))
   reply,_=client.request('view_importer');assert client.state['view']=='importer'
   assert any(n['id']=='playlist-import-card' and n['text']=='Playlist importer' for n in nodes(reply['tree']))
   assert next(n for n in nodes(reply['tree']) if n['id']=='create-library-playlist')['action'] is None
-  client.context['playlist_names_import']=True;client.grants=['library.add_reference'];client.request()
+  client.context['playlist_names_import']=True;client.context['playlist_source_slots']=True;client.grants=['library.add_reference'];client.request()
   prior_reads=verbs.read_text();prior_audio=fetches.read_text()
   reply,_=client.request('import_playlist_library')
   assert reply['calls'][0]['method']=='library_playlist_import_names'
   assert len(reply['calls'][0]['tracks'])==3, 'metadata import keeps unavailable/missing rows'
   assert verbs.read_text()==prior_reads and fetches.read_text()==prior_audio, 'Library handoff never fetches audio'
-  client.grants=[];client.context={};client.request('view_downloader')
+  client.grants=[];client.context={};client.request();client.request('view_downloader')
   checks.append('separate Playlist importer opens reviewable ordered metadata handoff without downloading')
+  client.context['playlist_service_reader']=True;client.grants=['library.add_reference'];client.request()
+  reply,_=client.request('read_service_playlist')
+  assert reply['calls']==[{'method':'library_playlist_read','url':'https://gui.invalid/playlist'}], 'real Action envelope must use granted host session'
+  reply,_=client.request();assert not reply['calls'], 'renders must never deliver Library operations'
+  checks.append('service reader uses real action envelope and renders remain side-effect free')
+
 
   prior=fetches.read_text();client.request('select_all');assert [i['selected'] for i in client.state['playlist']]==[True,True,False]
   client.request('select_none');client.request('select_track',True,index=1);client.request();assert client.state['playlist'][1]['selected'], 'host-shaped checkbox action must survive render';client.request('start_download');playlist_job=client.state['selected_job']

@@ -6,8 +6,9 @@ pub fn nodes(state: &Value, running: bool) -> Vec<Value> {
         && state["inspection"]["source"].as_str() == state["urls"].as_str().map(str::trim)
         && state["inspection"]["providers"] == state["providers"];
     vec![
-        json!({"kind":"label","id":"playlist-import-help","text":"Paste a playlist link in the link box, then Read playlist. Reading the track list does not download audio. A provider supporting this source must be installed."}),
-        json!({"kind":"button","id":"read-playlist","text":"Read playlist","action":if !running {json!({"name":"inspect_source","args":{}})}else{Value::Null}}),
+        json!({"kind":"label","id":"playlist-import-help","text":"Paste a playlist link in the link box, then Read playlist. Reading the track list does not download audio. YouTube and Spotify use the service reader; other sources can use an installed provider."}),
+        json!({"kind":"button","id":"read-playlist","text":"Read playlist link","action":if !running && state["playlist_service_available"]==true {json!({"name":"read_service_playlist","args":{}})}else{Value::Null}}),
+        json!({"kind":"button","id":"read-provider-playlist","text":"Read with installed provider","action":if !running {json!({"name":"inspect_source","args":{}})}else{Value::Null}}),
         json!({"kind":"button","id":"create-library-playlist","text":"Build playlist in Library…","action":if ready && state["playlist_names_available"]==true {json!({"name":"import_playlist_library","args":{}})}else{Value::Null}}),
         json!({"kind":"label","id":"playlist-import-guidance","text":if state["playlist_names_available"]!=true {"The AMP Verse host needs the playlist-importer update to build a playlist from these names."} else {"Review Library matches before saving. Use Missing below to select songs you still need; downloads start only when you press Start download. After downloading, Send selected to playlist adds them to your saved list."}}),
     ]
@@ -15,6 +16,7 @@ pub fn nodes(state: &Value, running: bool) -> Vec<Value> {
 
 pub fn handoff(state: &Value, context: &Value, grants: &Value) -> Result<Value, String> {
     if context["playlist_names_import"] != true
+        || context["playlist_source_slots"] != true
         || !grants
             .as_array()
             .is_some_and(|g| g.iter().any(|v| v == "library.add_reference"))
@@ -34,7 +36,7 @@ pub fn handoff(state: &Value, context: &Value, grants: &Value) -> Result<Value, 
         .filter(|r| !r.is_empty() && r.len() <= 1000)
         .ok_or("The playlist needs 1–1000 songs.")?;
     let mut tracks = Vec::with_capacity(rows.len());
-    for row in rows {
+    for (index, row) in rows.iter().enumerate() {
         let title = row["title"].as_str().unwrap_or("").trim();
         let artist = row["artist"].as_str().unwrap_or("").trim();
         if title.is_empty() || title.len() > 2000 || artist.len() > 1000 {
@@ -44,7 +46,7 @@ pub fn handoff(state: &Value, context: &Value, grants: &Value) -> Result<Value, 
         if version.len() > 1000 {
             return Err("Song version details are too long.".into());
         }
-        tracks.push(json!({"title":title,"artist":artist,"version":version}));
+        tracks.push(json!({"id":row["id"].as_str().map(str::to_owned).unwrap_or_else(||index.to_string()),"url":row["url"].as_str().unwrap_or(""),"title":title,"artist":artist,"version":version}));
     }
     let name = state["inspection"]["title"]
         .as_str()
@@ -53,7 +55,7 @@ pub fn handoff(state: &Value, context: &Value, grants: &Value) -> Result<Value, 
         .chars()
         .take(180)
         .collect::<String>();
-    let call = json!({"method":"library_playlist_import_names","name":name,"tracks":tracks});
+    let call = json!({"method":"library_playlist_import_names","import_id":state["inspection"]["import_id"].as_str().unwrap_or(""),"source_url":state["urls"],"name":name,"tracks":tracks});
     if serde_json::to_vec(&call).map_err(|e| e.to_string())?.len() > 250_000 {
         return Err("Playlist details are too large; import a smaller list.".into());
     }
@@ -70,7 +72,7 @@ mod tests {
     fn metadata_handoff_keeps_missing_unavailable_and_order_without_downloading() {
         let call = handoff(
             &state(),
-            &json!({"playlist_names_import":true}),
+            &json!({"playlist_names_import":true,"playlist_source_slots":true}),
             &json!(["library.add_reference"]),
         )
         .unwrap();
@@ -82,12 +84,17 @@ mod tests {
     #[test]
     fn stale_link_ungranted_and_old_hosts_cannot_handoff() {
         assert!(handoff(&state(), &json!({}), &json!(["library.add_reference"])).is_err());
-        assert!(handoff(&state(), &json!({"playlist_names_import":true}), &json!([])).is_err());
+        assert!(handoff(
+            &state(),
+            &json!({"playlist_names_import":true,"playlist_source_slots":true}),
+            &json!([])
+        )
+        .is_err());
         let mut s = state();
         s["urls"] = json!("https://fixture.invalid/changed");
         assert!(handoff(
             &s,
-            &json!({"playlist_names_import":true}),
+            &json!({"playlist_names_import":true,"playlist_source_slots":true}),
             &json!(["library.add_reference"])
         )
         .is_err());
@@ -102,8 +109,9 @@ pub fn remember(state: &mut Value) -> Result<(), String> {
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let record = json!({"source":source,"name":state["inspection"]["title"],"rows":state["playlist"],"review_requested":true});
-    if let Some(index) = lists.iter().position(|l| l["source"] == source) {
+    let import_id = state["inspection"]["import_id"].as_str().unwrap_or(&source);
+    let record = json!({"id":import_id,"source":source,"name":state["inspection"]["title"],"rows":state["playlist"],"review_requested":true});
+    if let Some(index) = lists.iter().position(|l| l["id"] == import_id) {
         lists[index] = record;
     } else {
         lists.push(record);
@@ -150,8 +158,9 @@ pub fn wanted_nodes(state: &Value) -> Vec<Value> {
         .enumerate()
         .take(50)
     {
-        out.push(json!({"kind":"button","id":format!("wanted-remove-list-{list}"),"text":format!("Remove To find list: {}",l["name"].as_str().unwrap_or("Imported playlist")),"action":{"name":"wanted_remove_list","args":{"source":l["source"]}}}));
+        out.push(json!({"kind":"button","id":format!("wanted-remove-list-{list}"),"text":format!("Remove To find list: {}",l["name"].as_str().unwrap_or("Imported playlist")),"action":{"name":"wanted_remove_list","args":{"source":l["id"].as_str().unwrap_or(l["source"].as_str().unwrap_or(""))}}}));
     }
+    out.push(json!({"kind":"button","id":"wanted-retry-delivery","text":"Retry Library handoff","action":{"name":"retry_playlist_delivery","args":{}}}));
     let page = state["wanted_page"].as_u64().unwrap_or(0) as usize;
     let rows: Vec<_> = state["wanted_playlists"]
         .as_array()
@@ -182,8 +191,11 @@ pub fn wanted_nodes(state: &Value) -> Vec<Value> {
         out.push(json!({"kind":"card","id":id,"children":[
             {"kind":"label","id":format!("{id}-title"),"text":format!("{} · {} · {}",title,l["name"].as_str().unwrap_or("Imported playlist"),r["ownership"].as_str().unwrap_or("Library not checked"))},
             {"kind":"copy_text","id":format!("{id}-copy"),"text":"Copy song","value":title},
-            {"kind":"button","id":format!("{id}-use"),"text":"Open source in Downloader","action":if url.starts_with("https://")||url.starts_with("http://") {json!({"name":"wanted_use_source","args":{"source":l["source"],"row":row}})}else{Value::Null}},
-            {"kind":"button","id":format!("{id}-dismiss"),"text":"Found elsewhere / remove","action":{"name":"wanted_dismiss","args":{"source":l["source"],"row":row}}}
+            {"kind":"text_input","id":format!("{id}-link"),"text":"Paste a download link for this song","value":r["download_link"].as_str().unwrap_or(""),"action":{"name":"wanted_set_link","args":{"source":l["id"].as_str().unwrap_or(l["source"].as_str().unwrap_or("")),"row":row}}},
+            {"kind":"button","id":format!("{id}-pasted"),"text":"Use pasted link","action":{"name":"wanted_use_link","args":{"source":l["id"].as_str().unwrap_or(l["source"].as_str().unwrap_or("")),"row":row}}},
+
+            {"kind":"button","id":format!("{id}-use"),"text":"Open source in Downloader","action":if url.starts_with("https://")||url.starts_with("http://") {json!({"name":"wanted_use_source","args":{"source":l["id"].as_str().unwrap_or(l["source"].as_str().unwrap_or("")),"row":row}})}else{Value::Null}},
+            {"kind":"button","id":format!("{id}-dismiss"),"text":"Found elsewhere / remove","action":{"name":"wanted_dismiss","args":{"source":l["id"].as_str().unwrap_or(l["source"].as_str().unwrap_or("")),"row":row}}}
         ]}));
     }
     if rows.is_empty() {
@@ -200,7 +212,7 @@ pub fn action(state: &mut Value, name: &str, args: &Value) -> bool {
     if name == "wanted_remove_list" {
         if let Some(source) = args["source"].as_str() {
             if let Some(lists) = state["wanted_playlists"].as_array_mut() {
-                lists.retain(|l| l["source"].as_str() != Some(source));
+                lists.retain(|l| l["id"].as_str().or(l["source"].as_str()) != Some(source));
             }
         }
         return true;
@@ -209,20 +221,46 @@ pub fn action(state: &mut Value, name: &str, args: &Value) -> bool {
         state["wanted_page"] = json!(args["page"].as_u64().unwrap_or(0));
         return true;
     }
-    if !matches!(name, "wanted_use_source" | "wanted_dismiss") {
+    if !matches!(
+        name,
+        "wanted_set_link" | "wanted_use_link" | "wanted_use_source" | "wanted_dismiss"
+    ) {
         return false;
     }
+    let link_value = args["value"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(2049)
+        .collect::<String>();
+    let args = if name == "wanted_set_link" {
+        &args["args"]
+    } else {
+        args
+    };
     let Some(list) = args["source"].as_str().and_then(|source| {
         state["wanted_playlists"]
             .as_array()?
             .iter()
-            .position(|l| l["source"].as_str() == Some(source))
+            .position(|l| l["id"].as_str().or(l["source"].as_str()) == Some(source))
     }) else {
         return true;
     };
     let Some(row) = args["row"].as_u64().and_then(|v| usize::try_from(v).ok()) else {
         return true;
     };
+    if name == "wanted_set_link" {
+        if link_value.len() <= 2048 {
+            if let Some(r) = state["wanted_playlists"]
+                .get_mut(list)
+                .and_then(|l| l["rows"].get_mut(row))
+            {
+                r["download_link"] = json!(link_value);
+            }
+        }
+        return true;
+    }
     if name == "wanted_dismiss" {
         if let Some(r) = state["wanted_playlists"]
             .get_mut(list)
@@ -233,10 +271,17 @@ pub fn action(state: &mut Value, name: &str, args: &Value) -> bool {
     } else if let Some(url) = state["wanted_playlists"]
         .get(list)
         .and_then(|l| l["rows"].get(row))
-        .and_then(|r| r["url"].as_str())
+        .and_then(|r| {
+            if name == "wanted_use_link" {
+                r["download_link"].as_str()
+            } else {
+                r["url"].as_str()
+            }
+        })
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
         .map(str::to_owned)
     {
+        state["pending_playlist_binding"] = json!({"import_id":state["wanted_playlists"][list]["id"],"row_id":state["wanted_playlists"][list]["rows"][row]["id"].as_str().map(str::to_owned).unwrap_or_else(||row.to_string()),"url":url});
         state["urls"] = json!(url);
         state["playlist"] = json!([]);
         state["inspection"] = Value::Null;
@@ -327,5 +372,174 @@ mod framing_tests {
             state["wanted_playlists"][0]["source"],
             "https://fixture.invalid/2"
         );
+    }
+}
+
+/// Send one completed bound row per host exchange. Only a real Library receipt
+/// acknowledges it; the in-memory sent set resets after restart for safe retry.
+pub fn next_completion(
+    state: &Value,
+    receipts: &Value,
+    sent: &std::collections::BTreeSet<String>,
+) -> Option<(String, Value)> {
+    for record in state["transfers"].as_array().into_iter().flatten() {
+        for completed in record["completions"].as_array().into_iter().flatten() {
+            let b = &completed["binding"];
+            let key = format!(
+                "{}\n{}\n{}",
+                b["import_id"].as_str().unwrap_or(""),
+                b["row_id"].as_str().unwrap_or(""),
+                completed["path"].as_str().unwrap_or("")
+            );
+            if sent.contains(&key) {
+                return None;
+            }
+        }
+    }
+    for record in state["transfers"].as_array().into_iter().flatten() {
+        for completed in record["completions"].as_array().into_iter().flatten() {
+            let b = &completed["binding"];
+            let (Some(import), Some(row), Some(path)) = (
+                b["import_id"].as_str(),
+                b["row_id"].as_str(),
+                completed["path"].as_str(),
+            ) else {
+                continue;
+            };
+            if import.is_empty() || row.is_empty() || path.is_empty() {
+                continue;
+            }
+            let key = format!("{import}\n{row}\n{path}");
+            let filled = receipts.as_array().into_iter().flatten().any(|r| {
+                r["id"] == import
+                    && r["filled"]
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().any(|v| v == row))
+            });
+            if !filled && !sent.contains(&key) {
+                return Some((
+                    key,
+                    json!({"method":"library_playlist_fill","import_id":import,"row_id":row,"path":path}),
+                ));
+            }
+        }
+    }
+    None
+}
+
+pub fn bindings(state: &Value, urls: &[String]) -> Vec<super::transfers::Binding> {
+    if urls.len() == 1 {
+        if let Ok(bound) = serde_json::from_value::<super::transfers::Binding>(
+            state["pending_playlist_binding"].clone(),
+        ) {
+            if bound.url == urls[0] {
+                return vec![bound];
+            }
+        }
+    }
+    let Some(import) = state["inspection"]["import_id"].as_str() else {
+        return Vec::new();
+    };
+    let Some(list) = state["wanted_playlists"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|l| l["id"] == import)
+    else {
+        return Vec::new();
+    };
+    list["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let url = r["url"].as_str()?;
+            let row = r["id"].as_str()?;
+            urls.iter()
+                .any(|u| u == url)
+                .then(|| super::transfers::Binding {
+                    import_id: import.into(),
+                    row_id: row.into(),
+                    url: url.into(),
+                })
+        })
+        .collect()
+}
+
+/// Apply only the result of the explicitly requested source read. Late results
+/// cannot replace another link, and restarts do not re-apply the same result.
+pub fn service_result(state: &mut Value, context: &Value) {
+    let result = &context["playlist_source_result"];
+    let Some(id) = result["import_id"].as_str() else {
+        return;
+    };
+    if state["applied_service_result"] == id {
+        return;
+    }
+    state["applied_service_result"] = json!(id);
+    if result["source"] != state["service_reading"]
+        || result["source"].as_str() != state["urls"].as_str().map(str::trim)
+        || result["kind"] != "playlist"
+    {
+        return;
+    }
+    let Some(items) = result["items"]
+        .as_array()
+        .filter(|r| !r.is_empty() && r.len() <= 1000)
+    else {
+        return;
+    };
+    state["playlist"] = json!(items
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut row = r.clone();
+            row["id"] = json!(i.to_string());
+            row["selected"] = json!(false);
+            row
+        })
+        .collect::<Vec<_>>());
+    let mut summary = result.clone();
+    if let Some(object) = summary.as_object_mut() {
+        object.remove("items");
+    }
+    summary["providers"] = state["providers"].clone();
+    summary["quality"] = json!("Track list only — no service audio downloaded");
+    state["inspection"] = summary;
+    state["view"] = json!("importer");
+    state["playlist_page"] = json!(0);
+    state["preview_changed"] = json!(false);
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::*;
+    #[test]
+    fn exact_completion_waits_for_receipt_and_skips_malformed_restored_rows() {
+        let state = json!({"transfers":[{"completions":[{}, {"path":"song.mp3","binding":{"import_id":"import","row_id":"second","url":"https://example.invalid/song"}}]}]});
+        let mut sent = std::collections::BTreeSet::new();
+        let (key, call) = next_completion(&state, &json!([]), &sent).unwrap();
+        assert_eq!(call["row_id"], "second");
+        sent.insert(key);
+        assert!(next_completion(&state, &json!([]), &sent).is_none());
+        assert!(next_completion(
+            &state,
+            &json!([{"id":"import","filled":["second"]}]),
+            &std::collections::BTreeSet::new()
+        )
+        .is_none());
+    }
+    #[test]
+    fn service_result_is_consumed_once_and_cannot_replace_a_new_link() {
+        let context = json!({"playlist_source_result":{"import_id":"new","source":"https://example.invalid/list","kind":"playlist","title":"List","items":[{"artist":"Artist","title":"Song"}]}});
+        let mut state = json!({"urls":"https://example.invalid/list","service_reading":"https://example.invalid/list"});
+        service_result(&mut state, &context);
+        assert_eq!(state["playlist"][0]["id"], "0");
+        state["playlist"][0]["selected"] = json!(true);
+        service_result(&mut state, &context);
+        assert_eq!(state["playlist"][0]["selected"], true);
+        let mut changed = json!({"urls":"https://example.invalid/other","service_reading":"https://example.invalid/list"});
+        service_result(&mut changed, &context);
+        assert!(changed["playlist"].is_null());
     }
 }

@@ -14,7 +14,20 @@ use std::{
 };
 use tokio::task::AbortHandle;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Binding {
+    pub import_id: String,
+    pub row_id: String,
+    pub url: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Completion {
+    pub path: PathBuf,
+    pub binding: Binding,
+}
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spec {
+    #[serde(default)]
+    pub bindings: Vec<Binding>,
     pub title: String,
     #[serde(default)]
     pub source: String,
@@ -34,6 +47,8 @@ pub struct Failure {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Record {
+    #[serde(default)]
+    pub completions: Vec<Completion>,
     pub id: u64,
     pub spec: Spec,
     pub phase: String,
@@ -136,10 +151,11 @@ impl Queue {
         }
         while inner.items.len() >= 32 {
             let Some(index) = inner.items.iter().position(|i| {
-                !matches!(
-                    i.record.phase.as_str(),
-                    "Queued" | "Downloading" | "Converting" | "Canceling"
-                )
+                i.record.completions.is_empty()
+                    && !matches!(
+                        i.record.phase.as_str(),
+                        "Queued" | "Downloading" | "Converting" | "Canceling"
+                    )
             }) else {
                 break;
             };
@@ -184,6 +200,7 @@ impl Queue {
         };
         inner.items.push(Item {
             record: Record {
+                completions: Vec::new(),
                 id,
                 spec,
                 phase: "Queued".into(),
@@ -262,6 +279,7 @@ impl Queue {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.items.retain(|i| {
             i.record.id != id
+                || !i.record.completions.is_empty()
                 || matches!(
                     i.record.phase.as_str(),
                     "Queued" | "Downloading" | "Converting" | "Canceling"
@@ -273,13 +291,28 @@ impl Queue {
     pub fn clear_finished(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.items.retain(|i| {
-            matches!(
-                i.record.phase.as_str(),
-                "Queued" | "Downloading" | "Converting" | "Canceling"
-            )
+            !i.record.completions.is_empty()
+                || matches!(
+                    i.record.phase.as_str(),
+                    "Queued" | "Downloading" | "Converting" | "Canceling"
+                )
         });
         drop(inner);
         super::notify();
+    }
+    pub fn acknowledge_imports(&self, receipts: &Value) {
+        if let Ok(mut inner) = self.inner.lock() {
+            for item in &mut inner.items {
+                item.record.completions.retain(|c| {
+                    !receipts.as_array().into_iter().flatten().any(|r| {
+                        r["id"] == c.binding.import_id
+                            && r["filled"]
+                                .as_array()
+                                .is_some_and(|ids| ids.iter().any(|id| id == &c.binding.row_id))
+                    })
+                });
+            }
+        }
     }
     fn update(&self, id: u64, change: impl FnOnce(&mut Record)) {
         if let Ok(mut inner) = self.inner.lock() {
@@ -414,6 +447,17 @@ impl Queue {
                 r.done = index + 1;
                 r.failed += failed;
                 r.files = completed.lock().map(|f| f.clone()).unwrap_or_default();
+                if failed == 0 {
+                    for binding in spec.bindings.iter().filter(|b| b.url == *url) {
+                        if let Some(path) = r.files.last() {
+                            r.completions.push(Completion {
+                                path: path.clone(),
+                                binding: binding.clone(),
+                            });
+                        }
+                    }
+                }
+
                 if failed > 0 {
                     let message = errors
                         .lock()

@@ -6,6 +6,7 @@ use std::io::Read;
 pub struct LibraryCheck {
     key: String,
     pub index: Option<Index>,
+    pub receipts: Value,
 }
 impl LibraryCheck {
     pub fn update(&mut self, context: &Value) {
@@ -16,6 +17,7 @@ impl LibraryCheck {
         }
         self.key = key;
         self.index = None;
+        self.receipts = Value::Null;
         if descriptor["schema"] != 1 {
             return;
         }
@@ -37,6 +39,7 @@ impl LibraryCheck {
             {
                 return Err("Library names snapshot unavailable".into());
             }
+            self.receipts = document["playlist_imports"].clone();
             let rows: Vec<Name> = serde_json::from_value(document["tracks"].clone())?;
             Ok(Index::new(rows))
         })();
@@ -48,8 +51,24 @@ impl LibraryCheck {
         }
         if let Some(lists) = state["wanted_playlists"].as_array_mut() {
             for list in lists {
+                let receipt = self
+                    .receipts
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|r| r["id"] == list["id"]);
+                list["saved"] = json!(receipt.is_some());
+                list["paused"] = json!(receipt.is_some_and(|r| r["paused"] == true));
                 if let Some(rows) = list["rows"].as_array_mut() {
                     for row in rows {
+                        if receipt.is_some_and(|r| {
+                            r["filled"]
+                                .as_array()
+                                .is_some_and(|ids| ids.iter().any(|id| id == &row["id"]))
+                        }) {
+                            row["ownership"] = json!("have");
+                            continue;
+                        }
                         row["ownership"] = self
                             .index
                             .as_ref()

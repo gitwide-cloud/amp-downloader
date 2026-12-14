@@ -130,8 +130,15 @@ fn take_listing(state: &mut Value, job: &Job) {
                     && result.providers == get(state, "providers")
                 {
                     let single = result.summary["kind"] == "song";
-                    state["playlist"] = json!(result.items.into_iter().map(|i|json!({"title":i.title,"url":i.url,"artist":i.artist,"version":i.version,"available":i.available,"quality":i.quality,"duration":i.duration,"selected":single && i.available})).collect::<Vec<_>>());
+                    state["playlist"] = json!(result.items.into_iter().enumerate().map(|(row,i)|json!({"id":row.to_string(),"title":i.title,"url":i.url,"artist":i.artist,"version":i.version,"available":i.available,"quality":i.quality,"duration":i.duration,"selected":single && i.available})).collect::<Vec<_>>());
                     let mut summary = result.summary;
+                    summary["import_id"] = json!(format!(
+                        "import-{}-{}",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |t| t.as_nanos())
+                    ));
                     if let Some(object) = summary.as_object_mut() {
                         object.remove("items");
                     }
@@ -904,7 +911,13 @@ async fn action(
                 .unwrap_or("Audio download")
                 .to_owned()
         };
+        let bindings = if local.is_none() {
+            playlist_import::bindings(state, &urls)
+        } else {
+            Vec::new()
+        };
         let spec = transfers::Spec {
+            bindings,
             title,
             source: if local.is_some() {
                 get(state, "local").into()
@@ -1282,6 +1295,7 @@ pub async fn run() -> ExitCode {
     let mut job: Option<Job> = None;
     let mut provider_packages = provider_packages::Manager::default();
     let mut message = "Ready. Paste a link to begin.".to_string();
+    let mut sent_completions = std::collections::BTreeSet::new();
     loop {
         let mut bytes = Vec::new();
         match (&mut input)
@@ -1307,6 +1321,7 @@ pub async fn run() -> ExitCode {
         provider_packages.apply(&mut state);
         library.update(&request["context"]);
         let transfers = queue.get_or_insert_with(|| transfers::Queue::restore(&state["transfers"]));
+        transfers.acknowledge_imports(&library.receipts);
         state["transfers"] = transfers.snapshot();
         for path in transfers.completed() {
             remember_completed(&mut state, &path);
@@ -1333,14 +1348,40 @@ pub async fn run() -> ExitCode {
             }
         }
         state["playlist_import_available"] = json!(request["context"]["playlist_import"] == true);
-        state["playlist_names_available"] =
-            json!(request["context"]["playlist_names_import"] == true);
+        state["playlist_names_available"] = json!(
+            request["context"]["playlist_names_import"] == true
+                && request["context"]["playlist_source_slots"] == true
+        );
+        state["playlist_service_available"] =
+            json!(request["context"]["playlist_service_reader"] == true);
+        playlist_import::service_result(&mut state, &request["context"]);
         let mut calls = Vec::new();
         if request["type"] == "render" {
             state["handoff_grants"] = request["grants"].clone();
         }
         if request["type"] == "action" {
             let name = request["action"]["name"].as_str().unwrap_or("");
+            if name == "read_service_playlist" {
+                if request["context"]["playlist_service_reader"] == true
+                    && state["handoff_grants"]
+                        .as_array()
+                        .is_some_and(|g| g.iter().any(|v| v == "library.add_reference"))
+                {
+                    let url = get(&state, "urls").trim().to_string();
+                    if !url.is_empty() && url.len() <= 2048 {
+                        state["service_reading"] = json!(url);
+                        calls.push(json!({"method":"library_playlist_read","url":url}));
+                        message =
+                            "Choose service access in AMP Verse to read this playlist.".into();
+                    } else {
+                        message = "Paste one playlist link first.".into();
+                    }
+                } else {
+                    message =
+                        "Update AMP Verse and allow Library access to use the service reader."
+                            .into();
+                }
+            }
             if name == "import_playlist_library" {
                 match playlist_import::handoff(
                     &state,
@@ -1510,6 +1551,23 @@ pub async fn run() -> ExitCode {
         let running = job.as_ref().is_some_and(|j| j.running()) || provider_packages.installing();
         state["inspecting"] = json!(running);
         library.apply(&mut state);
+        if request["type"] == "action" && request["action"]["name"] == "retry_playlist_delivery" {
+            sent_completions.clear();
+        }
+        if request["type"] == "action"
+            && calls.is_empty()
+            && request["context"]["playlist_source_slots"] == true
+            && state["handoff_grants"]
+                .as_array()
+                .is_some_and(|g| g.iter().any(|v| v == "library.add_reference"))
+        {
+            if let Some((key, call)) =
+                playlist_import::next_completion(&state, &library.receipts, &sent_completions)
+            {
+                sent_completions.insert(key);
+                calls.push(call);
+            }
+        }
         let reply = json!({"request_id":id,"tree":tree(&state,&status,running,&library),"state":state,"calls":calls});
         if !send(&reply) {
             break;
