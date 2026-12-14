@@ -8,6 +8,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::task::JoinHandle;
+#[path = "playlist_import_ui.rs"]
+mod playlist_import;
 #[path = "provider_package_ui.rs"]
 mod provider_packages;
 #[path = "plugin_queue.rs"]
@@ -360,15 +362,38 @@ fn tree(
                 .filter(belongs)
         })
         .or_else(|| records.iter().rev().find(|r| belongs(r)));
+    let entry = json!({"kind":"input_actions","id":"url-entry","children":[input("urls","set_urls",get(state,"urls")),icon("clear-url","Clear URL","close","clear_url",json!({}),false,true),icon("confirm-url",if view=="importer" {"Read playlist"}else{"Inspect URL"},"check","inspect_source",json!({}),false,true)]});
+    let mut downloader = vec![feature_button(
+        "download-card",
+        "Downloader",
+        "view_downloader",
+        !matches!(
+            view,
+            "importer" | "wanted" | "converter" | "queue" | "history" | "settings"
+        ),
+    )];
+    let mut importer = vec![feature_button(
+        "playlist-import-card",
+        "Playlist importer",
+        "view_importer",
+        view == "importer",
+    )];
+    if view == "importer" {
+        importer.push(entry);
+    } else {
+        downloader.push(entry);
+    }
     let left = json!({"kind":"column","id":"feature-cards","children":[
-        card("download-feature",vec![feature_button("download-card","Downloader","view_downloader",!matches!(view,"converter"|"queue"|"history"|"settings")),json!({"kind":"input_actions","id":"url-entry","children":[input("urls","set_urls",get(state,"urls")),icon("clear-url","Clear URL","close","clear_url",json!({}),false,true),icon("confirm-url","Inspect URL","check","inspect_source",json!({}),false,true)]})]),
+        card("download-feature",downloader),
+        card("playlist-import-feature",importer),
+        card("wanted-feature",vec![feature_button("wanted-card","To find","view_wanted",view=="wanted")]),
         card("convert-feature",vec![feature_button("converter-card","Converter","view_converter",view=="converter"),button("browse-local","Choose local file…","browse_local",!running)]),
         card("queue-feature",vec![feature_button("queue-card","Queue","view_queue",view=="queue"),label("queue-summary",&format!("{active} queued / active · {done} finished"))]),
         card("history-feature",vec![feature_button("history-card","Downloaded files","view_history",view=="history"),label("history-summary",&format!("{} files",state["history"].as_array().map_or(0,Vec::len)))]),
         card("settings-feature",vec![feature_button("settings-card","Provider settings","view_settings",view=="settings")])
     ]});
     let mut results = vec![
-        json!({"kind":"heading","id":"results-title","text":match view{"converter"=>"Convert audio","queue"=>"Queue","history"=>"Downloaded files","settings"=>"Provider settings",_=>"Download library"}}),
+        json!({"kind":"heading","id":"results-title","text":match view{"importer"=>"Playlist importer","wanted"=>"To find","converter"=>"Convert audio","queue"=>"Queue","history"=>"Downloaded files","settings"=>"Provider settings",_=>"Download library"}}),
         label(
             "status",
             if view == "queue" {
@@ -380,7 +405,11 @@ fn tree(
             },
         ),
     ];
+    if view == "importer" {
+        results.extend(playlist_import::nodes(state, running));
+    }
     match view {
+        "wanted" => results.extend(playlist_import::wanted_nodes(state)),
         "settings" => {
             results.extend(vec![
                 label("provider-label", "Provider folder"),
@@ -633,7 +662,7 @@ fn tree(
     if view == "history" && !file.is_empty() {
         actions["children"][0]["action"]["args"]["file"] = json!(file);
     }
-    let footer = if matches!(view, "queue" | "settings" | "history") {
+    let footer = if matches!(view, "wanted" | "queue" | "settings" | "history") {
         json!({"kind":"spacer","id":"result-actions","value":0})
     } else {
         let mut node = card(
@@ -783,7 +812,9 @@ async fn action(
         state["urls"] = json!("");
         state["playlist"] = json!([]);
         state["inspection"] = Value::Null;
-        state["view"] = json!("downloader");
+        if state["view"] != "importer" {
+            state["view"] = json!("downloader");
+        }
         if job.as_ref().is_some_and(|j| j.listing.is_some()) {
             if let Some(old) = job.take() {
                 old.task.abort();
@@ -903,7 +934,17 @@ async fn action(
         return;
     }
     if let Some(view) = name.strip_prefix("view_") {
-        if ["downloader", "converter", "history", "queue", "settings"].contains(&view) {
+        if [
+            "downloader",
+            "importer",
+            "wanted",
+            "converter",
+            "history",
+            "queue",
+            "settings",
+        ]
+        .contains(&view)
+        {
             state["view"] = json!(view);
         }
         return;
@@ -1006,7 +1047,9 @@ async fn action(
     }
     match name {
         "inspect_source" | "inspect_playlist" if job.as_ref().is_none_or(|j| !j.running()) => {
-            state["view"] = json!("downloader");
+            if state["view"] != "importer" {
+                state["view"] = json!("downloader");
+            }
             let legacy = name == "inspect_playlist";
             let url = get(state, "urls").trim().to_owned();
             if url.split_whitespace().count() != 1 {
@@ -1290,12 +1333,31 @@ pub async fn run() -> ExitCode {
             }
         }
         state["playlist_import_available"] = json!(request["context"]["playlist_import"] == true);
+        state["playlist_names_available"] =
+            json!(request["context"]["playlist_names_import"] == true);
         let mut calls = Vec::new();
         if request["type"] == "render" {
             state["handoff_grants"] = request["grants"].clone();
         }
         if request["type"] == "action" {
             let name = request["action"]["name"].as_str().unwrap_or("");
+            if name == "import_playlist_library" {
+                match playlist_import::handoff(
+                    &state,
+                    &request["context"],
+                    &state["handoff_grants"],
+                ) {
+                    Ok(call) => match playlist_import::remember(&mut state) {
+                        Ok(()) => {
+                            calls.push(call);
+                            message =
+                                "Review the matches in Library, then create your playlist.".into();
+                        }
+                        Err(error) => message = error,
+                    },
+                    Err(error) => message = error,
+                }
+            }
             if matches!(name, "send_lab" | "send_library" | "send_playlist") {
                 let capability = if name == "send_lab" {
                     "lab.open"
@@ -1380,7 +1442,9 @@ pub async fn run() -> ExitCode {
                     )
                 })
             });
-            if provider_packages::Manager::handles(name) {
+            if playlist_import::action(&mut state, name, &request["action"]["args"]) {
+                message = "To find updated.".into();
+            } else if provider_packages::Manager::handles(name) {
                 provider_packages.action(
                     &request["action"],
                     &mut state,
@@ -1398,7 +1462,14 @@ pub async fn run() -> ExitCode {
         if let Some(j) = &job {
             take_listing(&mut state, j);
         }
-        let status = if state["preview_changed"] == true
+        let status = if request["type"] == "action"
+            && (request["action"]["name"] == "import_playlist_library"
+                || request["action"]["name"]
+                    .as_str()
+                    .is_some_and(|n| n.starts_with("wanted_")))
+        {
+            message.clone()
+        } else if state["preview_changed"] == true
             && job.as_ref().is_some_and(|j| j.listing.is_some())
         {
             "Link changed. Preview the current link before choosing songs.".into()

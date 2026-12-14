@@ -61,3 +61,11 @@ AMP host and its read-only Library grant; standalone/older hosts show
 **Library check unavailable**. It never analyzes audio or writes to Library
 during preview. See [integration and tests](docs/LIBRARY_NAME_CHECK.md) for
 current platform qualification; source availability is not an app release.
+
+## Playlist importer (source work, not in 0.1.4)
+
+The separate **Playlist importer** entry reads playlist metadata through an installed source provider. **Build playlist in Library…** opens AMP Verse matching/review with all names in source order, including unavailable songs; audio is never fetched by that action. This needs the matching host update and Library permission. Review before creating the playlist.
+
+**To find** retains requested imports across restarts and independently of the current link. It shows missing/uncertain songs, per-song Copy, Copy all, source-link opening and manual removal. Ownership refreshes with Library context changes. Downloads remain explicit using the existing provider queue. Completed files can be sent to the saved playlist using the destination chooser.
+
+Still open: built-in official service connectors, automatic missing-placeholder replacement and exact-position filling, direct pasted links per wanted row, and matching Android importer UI. These are not claimed delivered by this source slice. A provider may support only reading metadata, only selected URLs, or no playlist operation; errors remain visible.
