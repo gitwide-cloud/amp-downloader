@@ -108,6 +108,11 @@ pub fn remember(state: &mut Value) -> Result<(), String> {
     } else {
         lists.push(record);
     }
+    if lists.len() > 50 {
+        return Err(
+            "Remove a saved To find list before importing another (50 lists saved).".into(),
+        );
+    }
     let proposed = json!(lists);
     if serde_json::to_vec(&proposed)
         .map_err(|e| e.to_string())?
@@ -143,6 +148,7 @@ pub fn wanted_nodes(state: &Value) -> Vec<Value> {
         .into_iter()
         .flatten()
         .enumerate()
+        .take(50)
     {
         out.push(json!({"kind":"button","id":format!("wanted-remove-list-{list}"),"text":format!("Remove To find list: {}",l["name"].as_str().unwrap_or("Imported playlist")),"action":{"name":"wanted_remove_list","args":{"list":list}}}));
     }
