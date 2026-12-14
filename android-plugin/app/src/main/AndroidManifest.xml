@@ -6,7 +6,7 @@
  <application android:label="AMP Downloader" android:icon="@drawable/ic_downloader" android:allowBackup="false" android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Material.NoActionBar">
   <meta-data android:name="amp.api" android:value="1"/>
   <meta-data android:name="amp.module" android:value="downloader"/>
-  <meta-data android:name="amp.minCore" android:value="92"/>
+  <meta-data android:name="amp.minCore" android:value="96"/>
   <activity android:name=".DownloadActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
    <intent-filter><action android:name="cloud.gitwide.ampverse.LAB_ADDON"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
