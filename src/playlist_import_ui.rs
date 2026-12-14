@@ -150,7 +150,7 @@ pub fn wanted_nodes(state: &Value) -> Vec<Value> {
         .enumerate()
         .take(50)
     {
-        out.push(json!({"kind":"button","id":format!("wanted-remove-list-{list}"),"text":format!("Remove To find list: {}",l["name"].as_str().unwrap_or("Imported playlist")),"action":{"name":"wanted_remove_list","args":{"list":list}}}));
+        out.push(json!({"kind":"button","id":format!("wanted-remove-list-{list}"),"text":format!("Remove To find list: {}",l["name"].as_str().unwrap_or("Imported playlist")),"action":{"name":"wanted_remove_list","args":{"source":l["source"]}}}));
     }
     let page = state["wanted_page"].as_u64().unwrap_or(0) as usize;
     let rows: Vec<_> = state["wanted_playlists"]
@@ -182,8 +182,8 @@ pub fn wanted_nodes(state: &Value) -> Vec<Value> {
         out.push(json!({"kind":"card","id":id,"children":[
             {"kind":"label","id":format!("{id}-title"),"text":format!("{} · {} · {}",title,l["name"].as_str().unwrap_or("Imported playlist"),r["ownership"].as_str().unwrap_or("Library not checked"))},
             {"kind":"copy_text","id":format!("{id}-copy"),"text":"Copy song","value":title},
-            {"kind":"button","id":format!("{id}-use"),"text":"Open source in Downloader","action":if url.starts_with("https://")||url.starts_with("http://") {json!({"name":"wanted_use_source","args":{"list":list,"row":row}})}else{Value::Null}},
-            {"kind":"button","id":format!("{id}-dismiss"),"text":"Found elsewhere / remove","action":{"name":"wanted_dismiss","args":{"list":list,"row":row}}}
+            {"kind":"button","id":format!("{id}-use"),"text":"Open source in Downloader","action":if url.starts_with("https://")||url.starts_with("http://") {json!({"name":"wanted_use_source","args":{"source":l["source"],"row":row}})}else{Value::Null}},
+            {"kind":"button","id":format!("{id}-dismiss"),"text":"Found elsewhere / remove","action":{"name":"wanted_dismiss","args":{"source":l["source"],"row":row}}}
         ]}));
     }
     if rows.is_empty() {
@@ -198,11 +198,9 @@ pub fn wanted_nodes(state: &Value) -> Vec<Value> {
 
 pub fn action(state: &mut Value, name: &str, args: &Value) -> bool {
     if name == "wanted_remove_list" {
-        if let Some(index) = args["list"].as_u64().and_then(|v| usize::try_from(v).ok()) {
+        if let Some(source) = args["source"].as_str() {
             if let Some(lists) = state["wanted_playlists"].as_array_mut() {
-                if index < lists.len() {
-                    lists.remove(index);
-                }
+                lists.retain(|l| l["source"].as_str() != Some(source));
             }
         }
         return true;
@@ -214,7 +212,12 @@ pub fn action(state: &mut Value, name: &str, args: &Value) -> bool {
     if !matches!(name, "wanted_use_source" | "wanted_dismiss") {
         return false;
     }
-    let Some(list) = args["list"].as_u64().and_then(|v| usize::try_from(v).ok()) else {
+    let Some(list) = args["source"].as_str().and_then(|source| {
+        state["wanted_playlists"]
+            .as_array()?
+            .iter()
+            .position(|l| l["source"].as_str() == Some(source))
+    }) else {
         return true;
     };
     let Some(row) = args["row"].as_u64().and_then(|v| usize::try_from(v).ok()) else {
@@ -262,7 +265,11 @@ mod wanted_tests {
             .unwrap();
         assert_eq!(copied["value"], "One - Wanted");
         assert!(!nodes.iter().any(|n| n["id"] == "wanted-0-1"));
-        action(&mut state, "wanted_use_source", &json!({"list":0,"row":0}));
+        action(
+            &mut state,
+            "wanted_use_source",
+            &json!({"source":"https://fixture.invalid/list","row":0}),
+        );
         assert_eq!(state["urls"], "https://fixture.invalid/song");
         assert_eq!(state["view"], "downloader");
         assert!(state["inspection"].is_null());
@@ -277,10 +284,48 @@ mod retention_tests {
         let mut state = json!({"urls":"https://fixture.invalid/list","inspection":{"title":"List"},"playlist":[{"title":"Song","version":"Clean","artist":"Artist"}]});
         remember(&mut state).unwrap();
         let bytes = serde_json::to_vec(&state).unwrap().len();
-        action(&mut state, "wanted_remove_list", &json!({"list":0}));
+        action(
+            &mut state,
+            "wanted_remove_list",
+            &json!({"source":"https://fixture.invalid/list"}),
+        );
         assert!(state["wanted_playlists"].as_array().unwrap().is_empty());
         assert!(serde_json::to_vec(&state).unwrap().len() < bytes);
         remember(&mut state).unwrap();
         assert_eq!(state["wanted_playlists"][0]["rows"][0]["version"], "Clean");
+    }
+}
+
+#[cfg(test)]
+mod framing_tests {
+    use super::*;
+    fn count(n: &Value) -> usize {
+        1 + n["children"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(count)
+            .sum::<usize>()
+    }
+    #[test]
+    fn restored_large_ledger_renders_bounded_recovery_controls() {
+        let lists:Vec<_>=(0..925).map(|i|json!({"name":"List","source":format!("https://fixture.invalid/{i}"),"rows":[{"title":"Song","artist":"Artist","ownership":"missing"}]})).collect();
+        let mut state = json!({"wanted_playlists":lists});
+        let nodes = wanted_nodes(&state);
+        assert!(nodes.iter().map(count).sum::<usize>() < 300);
+        action(
+            &mut state,
+            "wanted_remove_list",
+            &json!({"source":"https://fixture.invalid/0"}),
+        );
+        action(
+            &mut state,
+            "wanted_remove_list",
+            &json!({"source":"https://fixture.invalid/1"}),
+        );
+        assert_eq!(
+            state["wanted_playlists"][0]["source"],
+            "https://fixture.invalid/2"
+        );
     }
 }
