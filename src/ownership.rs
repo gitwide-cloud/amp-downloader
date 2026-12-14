@@ -24,7 +24,7 @@ impl LibraryCheck {
         let Some(path) = descriptor["path"].as_str() else {
             return;
         };
-        let result = (|| -> Result<Index, Box<dyn std::error::Error>> {
+        let result = (|| -> Result<(Index, Value), Box<dyn std::error::Error>> {
             let mut bytes = Vec::new();
             std::fs::File::open(path)?
                 .take(64 * 1024 * 1024 + 1)
@@ -39,11 +39,13 @@ impl LibraryCheck {
             {
                 return Err("Library names snapshot unavailable".into());
             }
-            self.receipts = document["playlist_imports"].clone();
             let rows: Vec<Name> = serde_json::from_value(document["tracks"].clone())?;
-            Ok(Index::new(rows))
+            Ok((Index::new(rows), document["playlist_imports"].clone()))
         })();
-        self.index = result.ok();
+        if let Ok((index, receipts)) = result {
+            self.index = Some(index);
+            self.receipts = receipts;
+        }
     }
     pub fn apply(&self, state: &mut Value) {
         if self.index.is_none() {
@@ -74,6 +76,9 @@ impl LibraryCheck {
                             .as_ref()
                             .map(|i| json!(i.find(&name(row)).status))
                             .unwrap_or(Value::Null);
+                        if receipt.is_some() && row["ownership"] == "have" {
+                            row["ownership"] = json!("maybe");
+                        }
                     }
                 }
             }
