@@ -391,7 +391,13 @@ pub fn next_completion(
                 b["row_id"].as_str().unwrap_or(""),
                 completed["path"].as_str().unwrap_or("")
             );
-            if sent.contains(&key) {
+            let acknowledged = receipts.as_array().into_iter().flatten().any(|r| {
+                r["id"] == b["import_id"]
+                    && r["filled"]
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().any(|id| id == &b["row_id"]))
+            });
+            if sent.contains(&key) && !acknowledged {
                 return None;
             }
         }
