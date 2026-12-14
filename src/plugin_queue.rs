@@ -300,6 +300,16 @@ impl Queue {
         drop(inner);
         super::notify();
     }
+    /// Explicit recovery only: discard delivery bindings, never completed files.
+    pub fn discard_deliveries(&self, import: &str) {
+        if let Ok(mut inner) = self.inner.lock() {
+            for item in &mut inner.items {
+                item.record
+                    .completions
+                    .retain(|c| c.binding.import_id != import);
+            }
+        }
+    }
     pub fn acknowledge_imports(&self, receipts: &Value) {
         if let Ok(mut inner) = self.inner.lock() {
             for item in &mut inner.items {

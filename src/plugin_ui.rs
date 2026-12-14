@@ -1361,6 +1361,14 @@ pub async fn run() -> ExitCode {
         }
         if request["type"] == "action" {
             let name = request["action"]["name"].as_str().unwrap_or("");
+            if name == "discard_playlist_delivery" {
+                if let Some(import) = request["action"]["args"]["source"].as_str() {
+                    transfers.discard_deliveries(import);
+                    sent_completions.clear();
+                    message =
+                        "Pending playlist deliveries discarded. Downloaded files were kept.".into();
+                }
+            }
             if name == "read_service_playlist" {
                 if request["context"]["playlist_service_reader"] == true
                     && state["handoff_grants"]

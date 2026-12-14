@@ -158,6 +158,16 @@ pub fn wanted_nodes(state: &Value) -> Vec<Value> {
         .enumerate()
         .take(50)
     {
+        let source = l["id"]
+            .as_str()
+            .unwrap_or(l["source"].as_str().unwrap_or(""));
+        if state["discard_delivery_confirm"] == source {
+            out.push(json!({"kind":"label","id":format!("discard-info-{list}"),"text":"Keep downloaded audio and discard this list's pending deliveries? Its missing positions will stay unresolved."}));
+            out.push(json!({"kind":"button","id":format!("discard-confirm-{list}"),"text":"Keep files; discard pending deliveries","action":{"name":"discard_playlist_delivery","args":{"source":source}}}));
+            out.push(json!({"kind":"button","id":format!("discard-cancel-{list}"),"text":"Cancel","action":{"name":"cancel_discard_delivery","args":{}}}));
+        } else {
+            out.push(json!({"kind":"button","id":format!("discard-open-{list}"),"text":format!("Resolve stuck delivery: {}",l["name"].as_str().unwrap_or("Imported playlist")),"action":{"name":"ask_discard_delivery","args":{"source":source}}}));
+        }
         out.push(json!({"kind":"button","id":format!("wanted-remove-list-{list}"),"text":format!("Remove To find list: {}",l["name"].as_str().unwrap_or("Imported playlist")),"action":{"name":"wanted_remove_list","args":{"source":l["id"].as_str().unwrap_or(l["source"].as_str().unwrap_or(""))}}}));
     }
     out.push(json!({"kind":"button","id":"wanted-retry-delivery","text":"Retry Library handoff","action":{"name":"retry_playlist_delivery","args":{}}}));
@@ -209,6 +219,15 @@ pub fn wanted_nodes(state: &Value) -> Vec<Value> {
 }
 
 pub fn action(state: &mut Value, name: &str, args: &Value) -> bool {
+    if name == "ask_discard_delivery" {
+        state["discard_delivery_confirm"] = args["source"].clone();
+        return true;
+    }
+    if name == "cancel_discard_delivery" || name == "discard_playlist_delivery" {
+        state["discard_delivery_confirm"] = Value::Null;
+        return true;
+    }
+
     if name == "wanted_remove_list" {
         if let Some(source) = args["source"].as_str() {
             if let Some(lists) = state["wanted_playlists"].as_array_mut() {
