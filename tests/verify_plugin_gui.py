@@ -130,6 +130,7 @@ else:print(json.dumps({{'ok':True}}))
   assert reply['calls']==[{'method':'library_playlist_read','url':'https://gui.invalid/playlist'}], 'real Action envelope must use granted host session'
   reply,_=client.request();assert not reply['calls'], 'renders must never deliver Library operations'
   checks.append('service reader uses real action envelope and renders remain side-effect free')
+  client.grants=[];client.context={};client.request()
 
 
   prior=fetches.read_text();client.request('select_all');assert [i['selected'] for i in client.state['playlist']]==[True,True,False]
