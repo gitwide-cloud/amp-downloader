@@ -113,6 +113,18 @@ else:print(json.dumps({{'ok':True}}))
   assert next(n for n in nodes(reply['tree']) if n['id']=='transfer-progress')['value']==0
   checks.append('new source never inherits another job progress or completed-file actions')
   inspect('playlist');assert len(client.state['playlist'])==3 and not any(i['selected'] for i in client.state['playlist'])
+  reply,_=client.request('view_importer');assert client.state['view']=='importer'
+  assert any(n['id']=='playlist-import-card' and n['text']=='Playlist importer' for n in nodes(reply['tree']))
+  assert next(n for n in nodes(reply['tree']) if n['id']=='create-library-playlist')['action'] is None
+  client.context['playlist_names_import']=True;client.grants=['library.add_reference'];client.request()
+  prior_reads=verbs.read_text();prior_audio=fetches.read_text()
+  reply,_=client.request('import_playlist_library')
+  assert reply['calls'][0]['method']=='library_playlist_import_names'
+  assert len(reply['calls'][0]['tracks'])==3, 'metadata import keeps unavailable/missing rows'
+  assert verbs.read_text()==prior_reads and fetches.read_text()==prior_audio, 'Library handoff never fetches audio'
+  client.grants=[];client.context={};client.request('view_downloader')
+  checks.append('separate Playlist importer opens reviewable ordered metadata handoff without downloading')
+
   prior=fetches.read_text();client.request('select_all');assert [i['selected'] for i in client.state['playlist']]==[True,True,False]
   client.request('select_none');client.request('select_track',True,index=1);client.request();assert client.state['playlist'][1]['selected'], 'host-shaped checkbox action must survive render';client.request('start_download');playlist_job=client.state['selected_job']
   client.wait(lambda s:record(playlist_job)['phase']=='Finished')

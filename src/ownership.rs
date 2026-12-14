@@ -46,6 +46,19 @@ impl LibraryCheck {
         if self.index.is_none() {
             state["ownership_filter"] = json!("all");
         }
+        if let Some(lists) = state["wanted_playlists"].as_array_mut() {
+            for list in lists {
+                if let Some(rows) = list["rows"].as_array_mut() {
+                    for row in rows {
+                        row["ownership"] = self
+                            .index
+                            .as_ref()
+                            .map(|i| json!(i.find(&name(row)).status))
+                            .unwrap_or(Value::Null);
+                    }
+                }
+            }
+        }
         if let Some(rows) = state["playlist"].as_array_mut() {
             for row in rows {
                 if let Some(index) = &self.index {
