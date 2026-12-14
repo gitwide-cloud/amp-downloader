@@ -1,11 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="cloud.gitwide.ampverse.permission.LIBRARY_NAMES"/>
- <queries><provider android:authorities="cloud.gitwide.ampverse.library.names"/><intent><action android:name="cloud.gitwide.ampverse.ADD_TO_LIBRARY"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content"/><data android:mimeType="audio/*"/></intent><intent><action android:name="cloud.gitwide.ampverse.DOWNLOAD_PROVIDER"/></intent><package android:name="cloud.gitwide.ampverse"/><package android:name="cloud.gitwide.ampverse.lab"/></queries>
+ <uses-permission android:name="cloud.gitwide.ampverse.permission.MODULE"/>
+ <queries><provider android:authorities="cloud.gitwide.ampverse.playlist.imports"/><provider android:authorities="cloud.gitwide.ampverse.library.names"/><intent><action android:name="cloud.gitwide.ampverse.ADD_TO_LIBRARY"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content"/><data android:mimeType="audio/*"/></intent><intent><action android:name="cloud.gitwide.ampverse.DOWNLOAD_PROVIDER"/></intent><package android:name="cloud.gitwide.ampverse"/><package android:name="cloud.gitwide.ampverse.lab"/></queries>
  <application android:label="AMP Downloader" android:icon="@drawable/ic_downloader" android:allowBackup="false" android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Material.NoActionBar">
   <meta-data android:name="amp.api" android:value="1"/>
   <meta-data android:name="amp.module" android:value="downloader"/>
-  <meta-data android:name="amp.minCore" android:value="92"/>
+  <meta-data android:name="amp.minCore" android:value="96"/>
   <activity android:name=".DownloadActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
    <intent-filter><action android:name="cloud.gitwide.ampverse.LAB_ADDON"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>

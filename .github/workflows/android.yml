@@ -37,21 +37,21 @@ jobs:
           assert len(metadata['elements'])==1
           apk=root/metadata['elements'][0]['outputFile']
           assert metadata['applicationId']=='cloud.gitwide.ampverse.downloader'
-          assert metadata['elements'][0]['versionCode']==4
-          assert metadata['elements'][0]['versionName']=='0.1.4'
+          assert metadata['elements'][0]['versionCode']==5
+          assert metadata['elements'][0]['versionName']=='0.1.5'
           with zipfile.ZipFile(apk) as archive:
               assert {name.split('/')[1] for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')}=={'arm64-v8a'}
           tools=pathlib.Path(os.environ['ANDROID_HOME'])/'build-tools/35.0.0'
           verify=subprocess.run([str(tools/'apksigner'),'verify',str(apk)],capture_output=True,text=True)
           assert verify.returncode!=0 and 'DOES NOT VERIFY' in verify.stdout+verify.stderr, 'Release must await owner signing'
           badging=subprocess.check_output([str(tools/'aapt'),'dump','badging',str(apk)],text=True)
-          assert re.search(r"package: name='cloud.gitwide.ampverse.downloader' versionCode='4' versionName='0.1.4'",badging)
+          assert re.search(r"package: name='cloud.gitwide.ampverse.downloader' versionCode='5' versionName='0.1.5'",badging)
           manifest=subprocess.check_output([str(tools/'aapt'),'dump','xmltree',str(apk),'AndroidManifest.xml'],text=True)
-          for key,value in [('api',1),('minCore',92)]:
+          for key,value in [('api',1),('minCore',96)]:
               match=re.search(r'"amp\.'+key+r'"[^\n]*\n\s+A: android:value[^\n]*\(type 0x10\)0x([0-9a-fA-F]+)',manifest)
               assert match and int(match[1],16)==value, 'Invalid packaged companion '+key
           assert re.search(r'"amp\.module"[^\n]*\n\s+A: android:value[^\n]*="downloader"',manifest)
-          print('Verified unsigned Android Downloader 0.1.4 (4), exact arm64 ABI and companion interface')
+          print('Verified unsigned Android Downloader 0.1.5 (5), exact arm64 ABI and companion interface')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
