@@ -1,7 +1,7 @@
 {
   "id": "amp-downloader",
   "name": "AMP Downloader",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "publisher": {
     "name": "AMP Verse contributors",
     "key": null
@@ -19,6 +19,8 @@
   "capabilities": [
     "lab.open",
     "library.add_reference",
+    "preview.play",
+    "player.play_file",
     "library.read"
   ],
   "runtime": {

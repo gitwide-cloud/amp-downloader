@@ -151,6 +151,16 @@ else:print(json.dumps({{'ok':True}}))
   assert reply['calls'][0]['paths']==[chosen_file], 'selected handoff must not import the whole batch'
   reply,_=client.request('send_lab',job=batch,selected_only=True)
   assert reply['calls'][0]['path']==chosen_file
+  for action in ['preview_file','stop_preview','send_player']:
+   reply,_=client.request(action,job=batch,selected_only=True);assert not reply['calls']
+  client.grants+=['preview.play','player.play_file'];reply,_=client.request()
+  assert not reply['calls']
+  for action,method in [('preview_file','preview_play'),('send_player','player_play_file')]:
+   reply,_=client.request(action,job=batch,selected_only=True)
+   assert reply['calls']==[{'method':method,'path':chosen_file}]
+  reply,_=client.request('stop_preview')
+  assert reply['calls']==[{'method':'preview_stop'}]
+  checks.append('playback grants are independent and use the checked file')
   client.request('check_completed_file',False,file=chosen_file)
   reply,_=client.request('send_library',job=batch,selected_only=True);assert not reply['calls']
   client.request('view_history');reply,_=client.request()
