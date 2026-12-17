@@ -2,12 +2,12 @@
   {
     "id": "amp-downloader",
     "name": "AMP Downloader",
-    "version": "0.1.5",
+    "version": "0.1.6",
     "platform": "windows-x86_64",
     "host_api": 2,
-    "url": "https://github.com/gitwide-cloud/amp-downloader/releases/download/v0.1.5/amp-downloader-windows-x64.ampplugin",
-    "sha256": "f78f4b6c04cf81ff347d0b80a77f7fd4d0899593834174b82246a6ed48996704",
-    "size": 12213572,
-    "release_notes": "Version 0.1.5: dedicated Playlist importer and To find, ordered missing positions, exact downloaded-song delivery, retry without downloading again, and stuck-target recovery. Update AMP Verse to RC52 for service readers and new Library handoffs. Service access stays in AMP Verse; audio providers are separate. Packaged checks passed on second NAS attempt; physical phone and live account acceptance remain open."
+    "url": "https://github.com/gitwide-cloud/amp-downloader/releases/download/v0.1.6/amp-downloader-windows-x64.ampplugin",
+    "sha256": "8dbcb3bfdad5108535aef61346567ad8ff75f1ce79d8665377f902540d2447e6",
+    "size": 12221027,
+    "release_notes": "Update AMP Verse to RC55 or later before installing. Try Preview, Stop preview and Send to Player on a completed song. Send to Library now highlights the song after scanning. Check the new playback permissions when updating."
   }
 ]
