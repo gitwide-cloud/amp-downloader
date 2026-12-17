@@ -216,6 +216,25 @@ fn progress(record: Option<&Value>, id: &str) -> Value {
         .unwrap_or_else(|| "Ready".into());
     json!({"kind":"column","id":format!("{id}-status"),"children":[label(&format!("{id}-label"),&text),{"kind":"progress","id":id,"value":value}]})
 }
+fn playback_actions(state: &Value, prefix: &str, args: &Value, ready: bool) -> Value {
+    let granted = |cap: &str| {
+        state["handoff_grants"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|v| v == cap))
+    };
+    let action = |id: &str, label: &str, name: &str, enabled: bool| {
+        json!({
+            "kind":"button","id":format!("{prefix}-{id}"),"text":label,
+            "action":if enabled {json!({"name":name,"args":args})} else {Value::Null}
+        })
+    };
+    json!({"kind":"row","id":format!("{prefix}-playback"),"children":[
+        action("preview","Preview","preview_file",ready && granted("preview.play")),
+        action("stop","Stop preview","stop_preview",granted("preview.play")),
+        action("player","Send to Player","send_player",ready && granted("player.play_file"))
+    ]})
+}
+
 fn file_actions(prefix: &str, job: Option<u64>, has_file: bool) -> Value {
     let args = job.map(|id| json!({"job":id})).unwrap_or(json!({}));
     json!({"kind":"row","id":format!("{prefix}-file-actions"),"children":[
@@ -266,6 +285,7 @@ fn completed_choices(state: &Value, prefix: &str, job: Option<u64>, files: &[Val
             "Playlist import needs the updated AMP Verse host.",
         ));
     }
+    children.push(playback_actions(state, prefix, &args, count == 1));
     children.push(json!({"kind":"row","id":format!("{prefix}-selected-actions"),"children":[
         icon(&format!("{prefix}-folder"),"Open output folder","folder","open_folder",args.clone(),false,true),
         icon(&format!("{prefix}-library"),"Send selected to Library","library","send_library",args.clone(),true,count>0),
@@ -715,10 +735,16 @@ fn tree(
                         )
                     },
                 ),
+                playback_actions(
+                    state,
+                    "result",
+                    &json!({"job":selected.and_then(|r| r["id"].as_u64()),"file":file}),
+                    !file.is_empty(),
+                ),
                 actions,
             ],
         );
-        node["value"] = json!(240);
+        node["value"] = json!(282);
         node
     };
     json!({"kind":"workspace","id":"downloader","children":[left,{"kind":"column","id":"results-pane","children":results},footer]})
@@ -1407,8 +1433,22 @@ pub async fn run() -> ExitCode {
                     Err(error) => message = error,
                 }
             }
-            if matches!(name, "send_lab" | "send_library" | "send_playlist") {
-                let capability = if name == "send_lab" {
+            if name == "stop_preview"
+                && state["handoff_grants"]
+                    .as_array()
+                    .is_some_and(|g| g.iter().any(|v| v == "preview.play"))
+            {
+                calls.push(json!({"method":"preview_stop"}));
+            }
+            if matches!(
+                name,
+                "send_lab" | "send_library" | "send_playlist" | "preview_file" | "send_player"
+            ) {
+                let capability = if name == "preview_file" {
+                    "preview.play"
+                } else if name == "send_player" {
+                    "player.play_file"
+                } else if name == "send_lab" {
                     "lab.open"
                 } else {
                     "library.add_reference"
@@ -1453,6 +1493,24 @@ pub async fn run() -> ExitCode {
                     message="This action needs the compatible AMP Verse host update and its permission grant.".into();
                 } else if files.is_empty() || files.iter().any(|p| !p.is_file()) {
                     message = "No completed file is available for this job.".into();
+                } else if matches!(name, "preview_file" | "send_player") {
+                    let args = &request["action"]["args"];
+                    let path = if args["job"].is_u64() && selected.is_none() {
+                        None
+                    } else if args["selected_only"] == true {
+                        files.first().filter(|_| files.len() == 1)
+                    } else {
+                        args["file"].as_str().and_then(|expected| {
+                            files
+                                .iter()
+                                .find(|path| path.as_path() == std::path::Path::new(expected))
+                        })
+                    };
+                    if let Some(path) = path {
+                        calls.push(json!({"method":if name == "preview_file" {"preview_play"} else {"player_play_file"},"path":path}));
+                    } else {
+                        message = "Select one downloaded song.".into();
+                    }
                 } else if name == "send_playlist" {
                     let title = selected
                         .and_then(|r| r["spec"]["title"].as_str())
