@@ -11,3 +11,4 @@ dependencies { implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9' 
 buildDir = file(System.getenv('AMP_DOWNLOADER_ANDROID_BUILD') ?: '../../build/android-app')
 
 chaquopy { defaultConfig { version = '3.12' } }
+android.buildTypes.debug.applicationIdSuffix = '.qualification'
