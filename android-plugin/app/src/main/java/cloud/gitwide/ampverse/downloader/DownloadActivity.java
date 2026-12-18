@@ -25,10 +25,11 @@ public final class DownloadActivity extends Activity {
  ScrollView pageScroll;LinearLayout downloadPanel,importerPanel;
  EditText link;Spinner providerChoice,format,bitrate;TextView status;ProgressBar progress;
  Button download,cancel,open,library;Job current;Uri lastSaved,localSource;boolean closed;
- static final class Provider {String name;ComponentName component;Provider(String n,ComponentName c){name=n;component=c;} }
+ ZipCall checking;
+ static final class Provider {String zip;String name;ComponentName component;Provider(String n,ComponentName c){name=n;component=c;} }
  final class Job {
   final String id=UUID.randomUUID().toString(),source,extension;final String rate;final Uri destination;
-  final JSONObject binding;final File directory,raw,converted;Messenger remote;boolean bound;volatile boolean cancelled;long conversion=-1;String stage="resolve";
+  ZipCall zipCall; final JSONObject binding;final File directory,raw,converted;Messenger remote;boolean bound;volatile boolean cancelled;long conversion=-1;String stage="resolve";
   final Messenger replies=new Messenger(new Handler(Looper.getMainLooper(),m->{reply(this,m);return true;}));
   final Runnable deadline=()->fail(this,"Download timed out");
   final ServiceConnection connection=new ServiceConnection(){
@@ -49,6 +50,9 @@ public final class DownloadActivity extends Activity {
   LinearLayout workspace=new LinearLayout(this);workspace.setOrientation(LinearLayout.VERTICAL);body.addView(workspace);downloadPanel=new LinearLayout(this);downloadPanel.setOrientation(LinearLayout.VERTICAL);workspace.addView(downloadPanel);body=downloadPanel;
   body.addView(text("Audio link",16));link=new EditText(this);link.setSingleLine(true);link.setTextColor(0xffedf3f6);link.setHintTextColor(0xffa7bac5);link.setHint("Paste an audio link");link.setInputType(17);LinearLayout entry=new LinearLayout(this);entry.addView(link,new LinearLayout.LayoutParams(0,-2,1));entry.addView(button("Ã—",()->{if(preview!=null)preview.clear();}));entry.addView(button("âœ“",()->{if(preview!=null)preview.inspect();}));body.addView(entry);
   body.addView(button("Paste",()->{ClipboardManager clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(clipboard.hasPrimaryClip()&&clipboard.getPrimaryClip().getItemCount()>0)link.setText(clipboard.getPrimaryClip().getItemAt(0).coerceToText(this));}));
+  body.addView(button("Import provider ZIP…",()->startActivityForResult(
+      new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),41)));
+  body.addView(button("Check providers",this::checkProviders));
   body.addView(text("Provider",16));providerChoice=new Spinner(this);body.addView(providerChoice);body.addView(button("Add provider manifest",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}));
   body.addView(text("Save as",16));format=new Spinner(this);format.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"MP3","M4A"}));body.addView(format);
   body.addView(text("Bitrate (kbps)",16));bitrate=new Spinner(this);bitrate.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"128","192","256","320"}));bitrate.setSelection(1);body.addView(bitrate);
@@ -67,6 +71,50 @@ public final class DownloadActivity extends Activity {
  void showDownloads(){if(downloadPanel==null||importerPanel==null)return;downloadPanel.setVisibility(View.VISIBLE);importerPanel.setVisibility(View.GONE);pageScroll.post(()->pageScroll.smoothScrollTo(0,0));}
  void showImporter(String mode){if(playlistImporter==null)return;playlistImporter.mode=mode;playlistImporter.page=0;playlistImporter.render();downloadPanel.setVisibility(View.GONE);importerPanel.setVisibility(View.VISIBLE);pageScroll.post(()->pageScroll.smoothScrollTo(0,0));}
  void handoff(String action,String title){if(lastSaved==null)return;Intent intent=new Intent(action).setDataAndType(lastSaved,"audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);intent.setClipData(ClipData.newRawUri("Saved audio",lastSaved));if(intent.resolveActivity(getPackageManager())==null){status.setText("Install the compatible AMP Verse update first. Your saved audio stays in its current location.");return;}try{startActivity(Intent.createChooser(intent,title));}catch(ActivityNotFoundException e){status.setText("No compatible AMP Verse app is installed.");}}
+ void importZip(Uri uri){
+  if(current!=null||batch!=null){status.setText("Finish downloading first.");return;}
+  status.setText("Checking ZIP…");
+  String key=UUID.randomUUID().toString();
+  File folder=new File(getFilesDir(),key);
+  files.execute(()->{
+   try(InputStream input=getContentResolver().openInputStream(uri)){
+    JSONObject info=ProviderArchive.extract(input,folder);
+    String name=info.getString("name"),sites=info.getJSONArray("hosts").join(", ");
+    main.post(()->{
+     if(closed){ProviderArchive.remove(folder);return;}
+     String pref="zip/"+name;
+     SharedPreferences settings=getPreferences(0);
+     String old=settings.getString(pref,null);
+     new AlertDialog.Builder(this).setTitle((old==null?"Install ":"Replace ")+name+"?")
+       .setMessage("Websites: "+sites+"\\n\\nOnly install code you trust. It runs with Downloader’s permissions and can use the internet.")
+       .setPositiveButton("Install",(dialog,which)->{
+         String backup=settings.getString("backup/"+name,null);
+         settings.edit().putString(pref,key).putString("backup/"+name,old).apply();
+         if(backup!=null)files.execute(()->ProviderArchive.remove(new File(getFilesDir(),backup)));
+         refreshProviders();
+         for(int i=0;i<providers.size();i++)if(key.equals(providers.get(i).zip))providerChoice.setSelection(i);
+         status.setText(name+" installed. Choose Check providers to try it.");
+       }).setNegativeButton("Cancel",(dialog,which)->files.execute(()->ProviderArchive.remove(folder)))
+       .setOnCancelListener(dialog->files.execute(()->ProviderArchive.remove(folder))).show();
+    });
+   }catch(Exception e){main.post(()->status.setText("Cannot install ZIP. "+e.getMessage()));}
+  });
+ }
+ void checkProviders(){
+  if(checking!=null)return;
+  ArrayDeque<Provider> queue=new ArrayDeque<>();
+  for(Provider p:providers)if(p.zip!=null)queue.add(p);
+  if(queue.isEmpty()){status.setText("Import a provider ZIP first.");return;}
+  checkNext(queue,"");
+ }
+ void checkNext(ArrayDeque<Provider> queue,String report){
+  if(queue.isEmpty()){checking=null;status.setText(report);return;}
+  Provider provider=queue.remove();
+  status.setText("Checking "+provider.name+"…");
+  checking=new ZipCall(this);
+  checking.start(provider.zip,"ping","",null,null,result->checkNext(queue,report+provider.name+
+    (result.optBoolean("ok")?" ready":": "+result.optString("error","Check failed"))+"\\n"));
+ }
  void refreshProviders(){
   providers.clear();HashSet<ComponentName> seen=new HashSet<>();
   for(ResolveInfo found:getPackageManager().queryIntentServices(new Intent(PROVIDERS),PackageManager.GET_META_DATA)){
@@ -74,6 +122,13 @@ public final class DownloadActivity extends Activity {
    ComponentName component=new ComponentName(service.packageName,service.name);if(seen.add(component))providers.add(new Provider(service.metaData.getString("amp.provider.name",service.name),component));
   }
   try{JSONArray saved=new JSONArray(getPreferences(0).getString("providers","[]"));for(int n=0;n<saved.length();n++){JSONObject item=saved.getJSONObject(n);ComponentName c=ComponentName.unflattenFromString(item.getString("component"));if(c!=null&&seen.add(c)){ServiceInfo service=getPackageManager().getServiceInfo(c,PackageManager.GET_META_DATA);if(service.exported)providers.add(new Provider(item.getString("name"),c));}}}catch(Exception ignored){}
+  for(Map.Entry<String,?> e:getPreferences(0).getAll().entrySet()){
+   if(!e.getKey().startsWith("zip/")) continue;
+   String key=(String)e.getValue();
+   Provider p=new Provider(e.getKey().substring(4)+" (ZIP)",new ComponentName(this,"zip."+key));
+   p.zip=key;
+   providers.add(p);
+  }
   providers.sort((a,b)->a.name.compareToIgnoreCase(b.name));ArrayList<String> names=new ArrayList<>();for(Provider p:providers)names.add(p.name);providerChoice.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names));
  }
  void chooseDestination(){
@@ -81,6 +136,7 @@ public final class DownloadActivity extends Activity {
   Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(format.getSelectedItemPosition()==0?"audio/mpeg":"audio/mp4").putExtra(Intent.EXTRA_TITLE,"AMP Audio."+(format.getSelectedItemPosition()==0?"mp3":"m4a"));startActivityForResult(save,SAVE);
  }
  @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request>=PlaylistImporter.READ&&request<=PlaylistImporter.FILL){playlistImporter.result(request,result,data);return;}if(result!=RESULT_OK||data==null||data.getData()==null)return;
+  if(request==41){importZip(data.getData());return;}
   if(request==BATCH){batchFolder=data.getData();try{getContentResolver().takePersistableUriPermission(batchFolder,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);}catch(SecurityException ignored){}nextSelected();return;}
   if(request==LOCAL){localSource=data.getData();try{getContentResolver().takePersistableUriPermission(localSource,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}status.setText("Local audio selected. Choose bitrate, then Download / Convert.");return;}
   if(request==IMPORT){importProvider(data.getData());return;}
@@ -99,6 +155,24 @@ public final class DownloadActivity extends Activity {
   current=job;download.setEnabled(false);providerChoice.setEnabled(false);format.setEnabled(false);bitrate.setEnabled(false);cancel.setEnabled(true);open.setEnabled(false);library.setEnabled(false);progress.setIndeterminate(true);status.setText("Inspecting linkâ€¦");
   if(localSource!=null){Uri localUri=localSource;status.setText("Reading selected audioâ€¦");main.postDelayed(job.deadline,180000);files.execute(()->{try(InputStream input=getContentResolver().openInputStream(localUri);OutputStream output=new FileOutputStream(job.raw)){if(input==null)throw new IOException("Cannot open selected audio");byte[] buffer=new byte[65536];long total=0;int n;while((n=input.read(buffer))!=-1){if(job.cancelled)throw new IOException("Canceled");total+=n;if(total>512L*1024*1024)throw new IOException("Selected audio exceeds 512 MB");output.write(buffer,0,n);}if(total==0)throw new IOException("Selected file is empty");main.post(()->{if(current==job&&!job.cancelled)convert(job);});}catch(Exception e){main.post(()->fail(job,e.getMessage()));}});return;}
   int selected=providerChoice.getSelectedItemPosition();if(selected<0||selected>=providers.size()){fail(job,"Selected provider is no longer available");return;}Provider provider=providers.get(selected);
+  if(provider.zip!=null){
+   job.zipCall=new ZipCall(this);
+   job.zipCall.start(provider.zip,"resolve",source,null,null,result->{
+    if(current!=job)return;
+    String id=result.optString("id");
+    if(!result.optBoolean("ok")||id.isEmpty()){fail(job,result.optString("error","Song unavailable."));return;}
+    status.setText("Downloading audio…");
+    job.zipCall=new ZipCall(this);
+    job.zipCall.start(provider.zip,"fetch",source,id,job.raw,done->{
+     if(current!=job)return;
+     if(!done.optBoolean("ok")||job.raw.length()==0||job.raw.length()>1024L*1024*1024){
+      fail(job,done.optString("error","No playable song was saved."));return;
+     }
+     convert(job);
+    });
+   });
+   return;
+  }
   try{job.bound=bindService(new Intent(PROVIDERS).setComponent(provider.component),job.connection,BIND_AUTO_CREATE);if(!job.bound)fail(job,"Cannot connect to provider");else main.postDelayed(job.deadline,180000);}catch(Exception e){fail(job,e.getMessage());}
  }
  void send(Job job,String verb,ParcelFileDescriptor output){
@@ -123,9 +197,9 @@ public final class DownloadActivity extends Activity {
   }catch(Exception e){main.post(()->fail(job,e.getMessage()));}
  }
  void fail(Job job,String message){if(current!=job)return;if(batch!=null&&!closed)batchFailed++;job.cancelled=true;if(job.remote!=null)send(job,"cancel",null);if(job.conversion>=0)FFmpegKit.cancel(job.conversion);release(job);files.execute(()->{try{DocumentsContract.deleteDocument(getContentResolver(),job.destination);}catch(Exception ignored){}});status.setText(message==null?"Download failed":message);progress.setIndeterminate(false);progress.setProgress(0);nextSelected();}
- void release(Job job){main.removeCallbacks(job.deadline);if(job.bound){try{unbindService(job.connection);}catch(Exception ignored){}job.bound=false;}current=null;download.setEnabled(true);providerChoice.setEnabled(true);format.setEnabled(true);bitrate.setEnabled(true);cancel.setEnabled(false);files.execute(()->{job.raw.delete();job.converted.delete();job.directory.delete();});}
+ void release(Job job){if(job.zipCall!=null)job.zipCall.cancel();main.removeCallbacks(job.deadline);if(job.bound){try{unbindService(job.connection);}catch(Exception ignored){}job.bound=false;}current=null;download.setEnabled(true);providerChoice.setEnabled(true);format.setEnabled(true);bitrate.setEnabled(true);cancel.setEnabled(false);files.execute(()->{job.raw.delete();job.converted.delete();job.directory.delete();});}
  void downloadSelection(List<JSONObject> selected){if(current!=null||selected.isEmpty())return;batch=new java.util.ArrayDeque<>(selected);batchFailed=0;batchProvider=providers.get(providerChoice.getSelectedItemPosition()).component;batchExtension=format.getSelectedItemPosition()==0?"mp3":"m4a";batchRate=bitrate.getSelectedItem().toString()+"k";localSource=null;startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),BATCH);}
  void nextSelected(){if(closed||current!=null||batch==null||batchFolder==null)return;if(batch.isEmpty()){batch=null;if(playlistImporter!=null)playlistImporter.deliver();status.setText(batchFailed==0?"Selected downloads finished. Saved audio is available in the chosen folder.":"Selected downloads finished with "+batchFailed+" failed song(s). Completed files remain in the chosen folder.");if(preview!=null)preview.render();return;}JSONObject next=batch.removeFirst();Uri folder=batchFolder;String ext=batchExtension,rate=batchRate;files.execute(()->{try{Uri directory=DocumentsContract.buildDocumentUriUsingTree(folder,DocumentsContract.getTreeDocumentId(folder));String name=next.optString("title","Audio").replace('/','_').replace('\\','_');if(name.length()>100)name=name.substring(0,100);Uri destination=DocumentsContract.createDocument(getContentResolver(),directory,ext.equals("mp3")?"audio/mpeg":"audio/mp4",name+"."+ext);if(destination==null)throw new IOException("Cannot create download destination");main.post(()->{if(!closed){if(playlistImporter!=null&&next.optJSONObject("_playlist_binding")!=null)playlistImporter.pending=next.optJSONObject("_playlist_binding");begin(next.optString("url"),destination,ext,rate);}});}catch(Exception e){main.post(()->{status.setText("Cannot save selected song: "+e.getMessage());batch=null;});}});}
  @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==43&&preview!=null)preview.library.refresh(false);}
- @Override protected void onDestroy(){closed=true;if(preview!=null)preview.close();if(playlistImporter!=null)playlistImporter.close();if(current!=null)fail(current,"Download closed");files.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){closed=true;if(checking!=null)checking.cancel();if(preview!=null)preview.close();if(playlistImporter!=null)playlistImporter.close();if(current!=null)fail(current,"Download closed");files.shutdown();super.onDestroy();}
 }

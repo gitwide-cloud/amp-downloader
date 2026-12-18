@@ -20,7 +20,21 @@ final class PlaylistPreview implements AutoCloseable {
   connection=new ServiceConnection(){public void onServiceConnected(ComponentName n,IBinder b){remote=new Messenger(b);try{JSONObject body=new JSONObject().put("verb","inspect").put("url",source).put("request_id",id);Message m=Message.obtain();Bundle data=new Bundle();data.putString("json",body.toString());m.setData(data);m.replyTo=replies;remote.send(m);}catch(Exception e){finishError(e.getMessage());}}public void onServiceDisconnected(ComponentName n){finishError("Provider disconnected");}public void onNullBinding(ComponentName n){finishError("Provider rejected inspection");}public void onBindingDied(ComponentName n){finishError("Provider connection ended");}};
   render();library.refresh(false);
  }
- void inspect(){if(app.current!=null){app.status.setText("Wait for the current download to finish.");return;}release();source=app.link.getText().toString().trim();rows.clear();render();if(source.isEmpty()){app.status.setText("Paste a link first.");return;}int choice=app.providerChoice.getSelectedItemPosition();if(choice<0||choice>=app.providers.size()){app.status.setText("Choose an installed provider.");return;}id=UUID.randomUUID().toString();inspectedProvider=app.providers.get(choice).component;library.refresh(true);app.status.setText("Inspecting playlist; no audio is being downloaded…");app.main.postDelayed(timeout,120000);try{bound=app.bindService(new Intent(DownloadActivity.PROVIDERS).setComponent(app.providers.get(choice).component),connection,Context.BIND_AUTO_CREATE);if(!bound)finishError("Cannot connect to the selected provider");}catch(Exception e){finishError(e.getMessage());}}
+ ZipCall zipCall;
+ void inspect(){if(app.current!=null){app.status.setText("Wait for the current download to finish.");return;}release();source=app.link.getText().toString().trim();rows.clear();render();if(source.isEmpty()){app.status.setText("Paste a link first.");return;}int choice=app.providerChoice.getSelectedItemPosition();if(choice<0||choice>=app.providers.size()){app.status.setText("Choose an installed provider.");return;}id=UUID.randomUUID().toString();inspectedProvider=app.providers.get(choice).component;library.refresh(true);app.status.setText("Inspecting playlist; no audio is being downloaded…");app.main.postDelayed(timeout,120000);DownloadActivity.Provider selected=app.providers.get(choice);
+  if(selected.zip!=null){
+   String token=id;
+   zipCall=new ZipCall(app);
+   zipCall.start(selected.zip,"inspect",source,null,null,result->{
+    try{
+     Message m=Message.obtain();
+     m.getData().putString("json",result.put("request_id",token).toString());
+     replies.send(m);
+    }catch(Exception e){finishError("Cannot read this playlist.");}
+   });
+   return;
+  }
+  try{bound=app.bindService(new Intent(DownloadActivity.PROVIDERS).setComponent(app.providers.get(choice).component),connection,Context.BIND_AUTO_CREATE);if(!bound)finishError("Cannot connect to the selected provider");}catch(Exception e){finishError(e.getMessage());}}
  NameMatcher.Name name(Row row){return new NameMatcher.Name(row.data.optString("artist"),row.data.optString("title"),row.data.optString("version"),"");}
  void render(){if(closed)return;panel.removeAllViews();if(rows.isEmpty()){panel.addView(app.text("Inspect a song or playlist to see what you already own.",15));return;}
   int have=0,maybe=0,missing=0;
@@ -38,6 +52,6 @@ final class PlaylistPreview implements AutoCloseable {
  void changedSource(){if(!source.isEmpty()&&!source.equals(app.link.getText().toString().trim())){release();rows.clear();render();}}
  void clear(){release();rows.clear();source="";app.link.setText("");render();}
  void finishError(String message){release();app.status.setText(message==null?"Cannot inspect source":message);}
- void release(){app.main.removeCallbacks(timeout);if(bound){try{app.unbindService(connection);}catch(Exception ignored){}bound=false;}remote=null;}
+ void release(){if(zipCall!=null)zipCall.cancel();app.main.removeCallbacks(timeout);if(bound){try{app.unbindService(connection);}catch(Exception ignored){}bound=false;}remote=null;}
  public void close(){closed=true;release();library.close();}
 }
