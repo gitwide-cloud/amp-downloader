@@ -50,7 +50,7 @@ public final class DownloadActivity extends Activity {
   LinearLayout workspace=new LinearLayout(this);workspace.setOrientation(LinearLayout.VERTICAL);body.addView(workspace);downloadPanel=new LinearLayout(this);downloadPanel.setOrientation(LinearLayout.VERTICAL);workspace.addView(downloadPanel);body=downloadPanel;
   body.addView(text("Audio link",16));link=new EditText(this);link.setSingleLine(true);link.setTextColor(0xffedf3f6);link.setHintTextColor(0xffa7bac5);link.setHint("Paste an audio link");link.setInputType(17);LinearLayout entry=new LinearLayout(this);entry.addView(link,new LinearLayout.LayoutParams(0,-2,1));entry.addView(button("Ã—",()->{if(preview!=null)preview.clear();}));entry.addView(button("âœ“",()->{if(preview!=null)preview.inspect();}));body.addView(entry);
   body.addView(button("Paste",()->{ClipboardManager clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(clipboard.hasPrimaryClip()&&clipboard.getPrimaryClip().getItemCount()>0)link.setText(clipboard.getPrimaryClip().getItemAt(0).coerceToText(this));}));
-  body.addView(button("Import provider ZIP…",()->startActivityForResult(
+  body.addView(button("Import provider ZIP\u2026",()->startActivityForResult(
       new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),41)));
   body.addView(button("Check providers",this::checkProviders));
   body.addView(text("Provider",16));providerChoice=new Spinner(this);body.addView(providerChoice);body.addView(button("Add provider manifest",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}));
@@ -73,7 +73,7 @@ public final class DownloadActivity extends Activity {
  void handoff(String action,String title){if(lastSaved==null)return;Intent intent=new Intent(action).setDataAndType(lastSaved,"audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);intent.setClipData(ClipData.newRawUri("Saved audio",lastSaved));if(intent.resolveActivity(getPackageManager())==null){status.setText("Install the compatible AMP Verse update first. Your saved audio stays in its current location.");return;}try{startActivity(Intent.createChooser(intent,title));}catch(ActivityNotFoundException e){status.setText("No compatible AMP Verse app is installed.");}}
  void importZip(Uri uri){
   if(current!=null||batch!=null){status.setText("Finish downloading first.");return;}
-  status.setText("Checking ZIP…");
+  status.setText("Checking ZIP\u2026");
   String key=UUID.randomUUID().toString();
   File folder=new File(getFilesDir(),key);
   files.execute(()->{
@@ -86,7 +86,7 @@ public final class DownloadActivity extends Activity {
      SharedPreferences settings=getPreferences(0);
      String old=settings.getString(pref,null);
      new AlertDialog.Builder(this).setTitle((old==null?"Install ":"Replace ")+name+"?")
-       .setMessage("Websites: "+sites+"\\n\\nOnly install code you trust. It runs with Downloader’s permissions and can use the internet.")
+       .setMessage("Websites: "+sites+"\\n\\nOnly install code you trust. It runs with Downloader's permissions and can use the internet.")
        .setPositiveButton("Install",(dialog,which)->{
          String backup=settings.getString("backup/"+name,null);
          settings.edit().putString(pref,key).putString("backup/"+name,old).apply();
@@ -110,7 +110,7 @@ public final class DownloadActivity extends Activity {
  void checkNext(ArrayDeque<Provider> queue,String report){
   if(queue.isEmpty()){checking=null;status.setText(report);return;}
   Provider provider=queue.remove();
-  status.setText("Checking "+provider.name+"…");
+  status.setText("Checking "+provider.name+"\u2026");
   checking=new ZipCall(this);
   checking.start(provider.zip,"ping","",null,null,result->checkNext(queue,report+provider.name+
     (result.optBoolean("ok")?" ready":": "+result.optString("error","Check failed"))+"\\n"));
@@ -161,7 +161,7 @@ public final class DownloadActivity extends Activity {
     if(current!=job)return;
     String id=result.optString("id");
     if(!result.optBoolean("ok")||id.isEmpty()){fail(job,result.optString("error","Song unavailable."));return;}
-    status.setText("Downloading audio…");
+    status.setText("Downloading audio\u2026");
     job.zipCall=new ZipCall(this);
     job.zipCall.start(provider.zip,"fetch",source,id,job.raw,done->{
      if(current!=job)return;
