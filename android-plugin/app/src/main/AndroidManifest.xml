@@ -18,5 +18,9 @@
    <meta-data android:name="amp.provider.name" android:value="Direct audio files"/>
    <meta-data android:name="amp.provider.hosts" android:value="*"/>
   </service>
+  <service android:name=".ZipWorker" android:exported="false" android:process=":provider0"/>
+  <service android:name=".ZipWorker$Inspect" android:exported="false" android:process=":provider1"/>
+  <service android:name=".ZipWorker$Fetch" android:exported="false" android:process=":provider2"/>
+  <service android:name=".ZipWorker$Check" android:exported="false" android:process=":provider3"/>
  </application>
 </manifest>
