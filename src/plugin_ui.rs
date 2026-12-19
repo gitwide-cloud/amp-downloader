@@ -1373,6 +1373,11 @@ pub async fn run() -> ExitCode {
                 }
             }
         }
+        // Versions picked in AMP Verse playlists that the Library lacks.
+        state["version_requests"] = match request["context"]["download_requests"].as_array() {
+            Some(list) => json!(list.iter().take(200).cloned().collect::<Vec<_>>()),
+            None => json!([]),
+        };
         state["playlist_import_available"] = json!(request["context"]["playlist_import"] == true);
         state["playlist_names_available"] = json!(
             request["context"]["playlist_names_import"] == true
