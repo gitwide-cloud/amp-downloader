@@ -147,10 +147,41 @@ pub fn remember(state: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
-pub fn wanted_nodes(state: &Value) -> Vec<Value> {
+/// Versions picked in AMP Verse playlists that the Library doesn't have:
+/// each with its search to copy. AMP Verse clears one once it's imported.
+pub fn version_request_nodes(state: &Value) -> Vec<Value> {
+    let requests: Vec<&Value> = state["version_requests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["search"].as_str().is_some_and(|s| !s.trim().is_empty()))
+        .take(50)
+        .collect();
+    if requests.is_empty() {
+        return Vec::new();
+    }
     let mut out = vec![
-        json!({"kind":"label","id":"wanted-help","text":"Missing songs from requested playlist imports. Copy one song to search for it, or use its source link in Downloader. Library ownership is checked again when Library changes."}),
+        json!({"kind":"label","id":"version-requests-help","text":format!(
+            "Versions picked in your playlists ({}). Copy a search, find the song, then download it here. Once it's imported, switch the playlist to it with Switch version.",
+            requests.len()
+        )}),
     ];
+    for (i, r) in requests.iter().enumerate() {
+        let search = r["search"].as_str().unwrap_or("");
+        let id = format!("version-request-{i}");
+        out.push(json!({"kind":"card","id":id,"children":[
+            {"kind":"label","id":format!("{id}-title"),"text":search},
+            {"kind":"copy_text","id":format!("{id}-copy"),"text":"Copy search","value":search}
+        ]}));
+    }
+    out
+}
+
+pub fn wanted_nodes(state: &Value) -> Vec<Value> {
+    let mut out = version_request_nodes(state);
+    out.push(
+        json!({"kind":"label","id":"wanted-help","text":"Missing songs from requested playlist imports. Copy one song to search for it, or use its source link in Downloader. Library ownership is checked again when Library changes."}),
+    );
     for (list, l) in state["wanted_playlists"]
         .as_array()
         .into_iter()
@@ -312,6 +343,21 @@ pub fn action(state: &mut Value, name: &str, args: &Value) -> bool {
 #[cfg(test)]
 mod wanted_tests {
     use super::*;
+    #[test]
+    fn version_requests_show_their_search_to_copy() {
+        let state = json!({"version_requests":[
+            {"id":"a","search":"Band - Song (Official Music Video)"},
+            {"id":"b","search":"  "}
+        ]});
+        let nodes = wanted_nodes(&state);
+        let text = serde_json::to_string(&nodes).unwrap();
+        assert!(text.contains("Versions picked in your playlists (1)"));
+        assert!(text.contains("\"value\":\"Band - Song (Official Music Video)\""));
+        assert!(wanted_nodes(&json!({}))
+            .iter()
+            .all(|n| n["id"] != "version-requests-help"));
+    }
+
     #[test]
     fn wanted_list_survives_source_change_and_copies_only_one_song() {
         let mut state = json!({"urls":"https://fixture.invalid/list","inspection":{"title":"Friday"},"playlist":[{"title":"Wanted","artist":"One","ownership":"missing","url":"https://fixture.invalid/song"},{"title":"Owned","artist":"Two","ownership":"have"}]});
