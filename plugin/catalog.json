@@ -2,12 +2,12 @@
   {
     "id": "amp-downloader",
     "name": "AMP Downloader",
-    "version": "0.1.6",
+    "version": "0.1.7",
     "platform": "windows-x86_64",
     "host_api": 2,
-    "url": "https://github.com/gitwide-cloud/amp-downloader/releases/download/v0.1.6/amp-downloader-windows-x64.ampplugin",
-    "sha256": "8dbcb3bfdad5108535aef61346567ad8ff75f1ce79d8665377f902540d2447e6",
-    "size": 12221027,
-    "release_notes": "Update AMP Verse to RC55 or later before installing. Try Preview, Stop preview and Send to Player on a completed song. Send to Library now highlights the song after scanning. Check the new playback permissions when updating."
+    "url": "https://github.com/gitwide-cloud/amp-downloader/releases/download/v0.1.7/amp-downloader-windows-x64.ampplugin",
+    "sha256": "e33ecd670c8d6e655395292501353079e924b4a44b84b2016bc887f398f5efe6",
+    "size": 12226532,
+    "release_notes": "Open To find to see missing versions picked in your AMP Verse playlists and copy each search."
   }
 ]
